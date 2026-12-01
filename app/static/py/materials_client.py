@@ -1,15 +1,18 @@
 """Team D browser logic, run by PyScript (Pyodide)."""
 import asyncio
-import json
 from html import escape
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote
 from js import document, window, FormData, Object, DataTransfer, Intl, Date
 from pyodide.ffi import create_proxy, to_js
 
-API = '/api/v1/materials'
-MAX = 10 * 1024 * 1024
-# Temporary until E1 publishes the shared course catalog.
-COURSES = ['Basis Data', 'Jaringan Komputer', 'Pemrograman', 'Sistem Operasi', 'Rekayasa Perangkat Lunak', 'Lainnya']
+from materials_logic import (
+    MATERIALS_API as API, COURSES_API, parse_response, normalize_courses,
+    normalize_materials, filter_materials, validate_metadata,
+    validate_pdf_metadata, validate_pdf_header, material_urls,
+)
+
+courses = {}
+courses_ready = False
 items = []
 active = ''
 selected = None
@@ -36,17 +39,11 @@ async def request(url, method='GET', body=None):
     if body is not None:
         opts.body = body
     response = await window.fetch(url, opts)
-    try:
-        payload = json.loads(str(await response.text()))
-    except Exception:
-        raise ValueError('Respons server tidak valid (HTTP %s).' % response.status)
-    if not response.ok:
-        error = payload.get('error', {})
-        raise ValueError(error.get('message', 'Permintaan gagal.') if isinstance(error, dict) else str(error))
-    return payload['data']
+    return parse_response(str(await response.text()), bool(response.ok), response.status)
+
 
 def categories():
-    return list(dict.fromkeys(COURSES + [x['course_label'] for x in items]))
+    return courses
 
 def stamp(value):
     if not value:
@@ -57,37 +54,43 @@ def stamp(value):
     except Exception:
         return 'Waktu unggah belum tersedia'
 
-def safe_url(value):
-    if not isinstance(value, str) or not value:
-        return ''
-    if value.startswith('/') and not value.startswith('//') and '\\' not in value:
-        return value
-    if urlsplit(value).scheme == 'https' and urlsplit(value).netloc:
-        return value
-    return ''
-
 def render():
     cats = categories()
-    el('folder-list').innerHTML = ''.join('<button type="button" class="folder-tile%s" data-course="%s"><svg viewBox="0 0 44 32" aria-hidden="true"><path fill="currentColor" d="M2 5 Q2 2 5 2 H17 L22 7 H39 Q42 7 42 10 V27 Q42 30 39 30 H5 Q2 30 2 27 Z"/></svg><strong>%s</strong><small>%s file</small></button>' % (' active' if c==active else '',esc(c),esc(c),sum(x['course_label']==c for x in items)) for c in cats)
-    el('tabs').innerHTML = ''.join('<button type="button" class="%s" data-course="%s">%s · %s</button>' % ('active' if c==active else '',esc(c),esc(c or 'Semua File'),sum(not c or x['course_label']==c for x in items)) for c in ['']+cats)
-    el('folder-name').textContent = ' / ' + (active or 'Semua file')
-    q = str(el('search').value).lower().strip()
-    filtered = [x for x in items if (not active or x['course_label']==active) and q in ' '.join(str(x.get(k,'')) for k in ('title','course_label','creator')).lower()]
+    el('folder-list').innerHTML = ''.join('<button type="button" class="folder-tile%s" data-course="%s"><svg viewBox="0 0 44 32" aria-hidden="true"><path fill="currentColor" d="M2 5 Q2 2 5 2 H17 L22 7 H39 Q42 7 42 10 V27 Q42 30 39 30 H5 Q2 30 2 27 Z"/></svg><strong>%s</strong><small>%s file</small></button>' % (' active' if c==active else '',esc(c),esc(cats[c]),sum(x['course_id']==c for x in items)) for c in cats)
+    el('tabs').innerHTML = ''.join('<button type="button" class="%s" data-course="%s">%s · %s</button>' % ('active' if c==active else '',esc(c),esc(cats.get(c, 'Semua File')),sum(not c or x['course_id']==c for x in items)) for c in ['']+list(cats))
+    el('folder-name').textContent = ' / ' + cats.get(active, 'Semua file')
+    filtered = filter_materials(items, active, str(el('search').value))
     el('count').textContent = '(%s)' % len(filtered)
     cards = []
     for x in filtered:
-        ident = esc(x['id'])
-        cards.append('<article class="card"><div class="card-top"><span class="pdf">PDF</span><small>%s</small><button class="secondary" data-action="delete" data-id="%s">Hapus</button></div><h3>%s</h3><div>Oleh: %s<br><small>%s</small></div><div class="actions"><button class="secondary" data-action="preview" data-id="%s">Preview</button><button data-action="download" data-id="%s">Unduh</button></div></article>' % (esc(x['course_label']),ident,esc(x['title']),esc(x['creator']),esc(stamp(x.get('created_at'))),ident,ident))
+        ident = esc(x['material_id'])
+        cards.append('<article class="card"><div class="card-top"><span class="pdf">PDF</span><small>%s</small><button class="secondary" data-action="delete" data-id="%s">Hapus</button></div><h3>%s</h3><div>Oleh: %s<br><small>%s</small></div><div class="actions"><button class="secondary" data-action="preview" data-id="%s">Preview</button><button data-action="download" data-id="%s">Unduh</button></div></article>' % (esc(x['course_name']),ident,esc(x['title']),esc(x['creator']),esc(stamp(x.get('uploaded_at'))),ident,ident))
     el('cards').innerHTML = ''.join(cards) or '<div class="empty">%s</div>' % ('Tidak ada materi yang cocok.' if items else 'Belum ada materi. Unggah PDF pertamamu.')
 
 async def refresh():
-    global items
+    global items, courses, active, courses_ready
+    errors = []
+    courses_ready = False
+    el('open-upload').disabled = True
     try:
-        items = await request(API)
-        render()
-        el('status').textContent = ''
+        courses = normalize_courses(await request(COURSES_API))
+        courses_ready = True
+        if active not in courses:
+            active = ''
+        if not courses:
+            errors.append('Belum ada mata kuliah dari server.')
     except Exception as exc:
-        el('status').textContent = str(exc) + ' — coba muat ulang halaman.'
+        courses = {}
+        active = ''
+        errors.append('Daftar mata kuliah gagal dimuat: ' + str(exc))
+    try:
+        items = normalize_materials(await request(API))
+    except Exception as exc:
+        items = []
+        errors.append('Daftar materi gagal dimuat: ' + str(exc))
+    render()
+    el('status').textContent = ' — '.join(errors)
+    el('open-upload').disabled = not (courses_ready and courses)
 
 def filter_click(event):
     global active
@@ -98,11 +101,13 @@ def filter_click(event):
 
 def open_upload(event):
     global selected
+    if not courses_ready or not courses:
+        return
     selected = None
     el('upload-form').reset()
     el('file-label').textContent = 'Pilih atau tarik PDF ke sini'
     el('error').textContent = ''
-    el('courses').innerHTML = '<option value="">Pilih mata kuliah</option>' + ''.join('<option value="%s">%s</option>' % (esc(c),esc(c)) for c in categories())
+    el('courses').innerHTML = '<option value="">Pilih mata kuliah</option>' + ''.join('<option value="%s">%s</option>' % (esc(c),esc(name)) for c, name in categories().items())
     el('courses').value = active
     el('upload-form').elements.namedItem('creator').value = ''
     el('upload').showModal()
@@ -110,12 +115,8 @@ def open_upload(event):
 async def validate(file):
     if file is None:
         raise ValueError('Pilih file PDF.')
-    if not str(file.name).lower().endswith('.pdf') or str(file.type) != 'application/pdf':
-        raise ValueError('Hanya file PDF (application/pdf).')
-    if file.size > MAX:
-        raise ValueError('Ukuran maksimal 10 MB.')
-    if str(await file.slice(0,5).text()) != '%PDF-':
-        raise ValueError('Header PDF tidak valid.')
+    validate_pdf_metadata(str(file.name), str(file.type), int(file.size))
+    validate_pdf_header(str(await file.slice(0, 5).text()))
 
 def choose(file):
     global selected
@@ -144,9 +145,13 @@ async def upload():
     try:
         await validate(selected)
         form = FormData.new(el('upload-form'))
-        for key in ('title','creator','course_label'):
-            if not str(form.get(key) or '').strip():
-                raise ValueError('Lengkapi semua metadata.')
+        metadata = validate_metadata(
+            str(form.get('title') or ''), str(form.get('creator') or ''),
+            str(form.get('course_id') or ''), courses,
+        )
+        for key, value in metadata.items():
+            form.set(key, value)
+        form.set('file', selected)
         await request(API, 'POST', form)
         el('upload').close()
         await refresh()
@@ -163,13 +168,9 @@ def submit(event):
 
 async def access(ident, action):
     try:
-        x = await request(API+'/'+quote(ident,safe=''))
-        url = safe_url(x.get('download_url'))
-        preview = safe_url(x.get('preview_url')) or url
-        if not url:
-            raise ValueError('URL file belum tersedia dari backend.')
+        preview, url = material_urls(ident)
         if action == 'preview':
-            el('preview-title').textContent = x['title']
+            el('preview-title').textContent = next(x['title'] for x in items if x['material_id'] == ident)
             el('frame').src = preview
             el('preview-download').href = url
             el('preview').showModal()
@@ -187,7 +188,7 @@ def card_click(event):
     action = str(button.dataset.action)
     if action == 'delete':
         delete_id = ident
-        el('delete-name').textContent = next(x['title'] for x in items if str(x['id'])==ident)
+        el('delete-name').textContent = next(x['title'] for x in items if str(x['material_id'])==ident)
         el('delete').showModal()
     else:
         launch(access(ident,action))
@@ -227,5 +228,4 @@ bind(el('confirm-delete'),'click',lambda e: launch(remove()))
 bind(el('preview'),'close',lambda e: el('frame').removeAttribute('src'))
 for button in document.querySelectorAll('[data-close]'):
     bind(button,'click',close)
-el('open-upload').disabled = False
 launch(refresh())
