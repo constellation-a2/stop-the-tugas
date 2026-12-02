@@ -329,10 +329,10 @@ def test_material_repository_uses_course_id_and_keeps_metadata_on_storage_failur
         def __init__(self):
             self.uploaded = []
 
-        def upload(self, key, content):
-            self.uploaded.append((key, content))
+        def put_pdf(self, material_id, content):
+            self.uploaded.append((material_id, content))
 
-        def delete(self, _key):
+        def delete_pdf(self, _material_id):
             raise ServiceUnavailableError("Object storage is unavailable.")
 
     storage = Storage()
@@ -355,8 +355,11 @@ def test_material_repository_uses_course_id_and_keeps_metadata_on_storage_failur
     deleted_rows = []
     monkeypatch.setattr(
         repositories.material_model,
-        "get_material",
-        lambda _connection, _id: full_row,
+        "get_material_file",
+        lambda _connection, _id: {
+            "file_nm": full_row["file_nm"],
+            "file_pth": full_row["file_pth"],
+        },
     )
     monkeypatch.setattr(
         repositories.material_model,

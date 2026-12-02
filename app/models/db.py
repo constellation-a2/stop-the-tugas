@@ -25,6 +25,9 @@ Connection = Any  # DB-API / psycopg connection
 def get_connection(database_url: str | None = None) -> Connection:
     """Open a connection to Neon using the ``DATABASE_URL`` environment variable.
 
+    Args:
+        database_url: Optional connection URL supplied by application config.
+
     Returns:
         A new psycopg connection (autocommit off). The caller must close it.
 

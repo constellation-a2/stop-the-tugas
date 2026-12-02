@@ -26,7 +26,10 @@ def configure_services(app: Flask) -> PostgresApiServices | None:
     def connection_factory():
         return db.get_connection(database_url)
 
-    storage = S3ObjectStorage.from_config(app.config)
+    if "OBJECT_STORAGE" in app.config:
+        storage = app.config["OBJECT_STORAGE"]
+    else:
+        storage = S3ObjectStorage.from_config(app.config)
     push_sender = create_push_sender(app.config)
     calendar_repository = PostgresCalendarRepository(connection_factory)
     reminder_repository = PostgresReminderRepository(connection_factory)

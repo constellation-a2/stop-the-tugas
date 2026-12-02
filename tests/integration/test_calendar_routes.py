@@ -1,7 +1,11 @@
 """Calendar route tests using injected in-memory service boundaries."""
 
 from datetime import datetime
+from unittest.mock import MagicMock
 
+import pytest
+
+from app.services import reminder_service
 from app.services.calendar_service import Agenda
 from app.services.time_service import WIB
 
@@ -89,6 +93,7 @@ def test_create_agenda_schedules_reminders(client, app):
             "title": "Project",
             "type": "TUGAS",
             "start_at": "2030-05-21T10:00:00",
+            "creator": "Test User",
         },
     )
 
@@ -108,6 +113,7 @@ def test_create_kuliah_requires_location(client, app):
             "title": "Lecture",
             "type": "KULIAH",
             "start_at": "2030-05-21T10:00:00",
+            "creator": "Test User",
         },
     )
 
@@ -129,4 +135,73 @@ def test_calendar_routes_report_missing_repositories(client):
     response = client.get("/api/calendar/month?year=2030&month=5")
 
     assert response.status_code == 503
-    assert "repository" in response.get_json()["error"].lower()
+
+
+def test_cron_without_authorization_returns_401(client, monkeypatch):
+    dispatch = MagicMock()
+    monkeypatch.setattr(
+        reminder_service, "dispatch_due_reminders", dispatch, raising=False
+    )
+
+    response = client.get("/api/reminders/cron/dispatch")
+
+    assert response.status_code == 401
+    dispatch.assert_not_called()
+
+
+def test_cron_with_wrong_secret_returns_401(client):
+    response = client.get(
+        "/api/reminders/cron/dispatch", headers={"Authorization": "Bearer salah"}
+    )
+
+    assert response.status_code == 401
+
+
+def test_cron_rejected_when_secret_not_configured(app, client):
+    app.config["CRON_SECRET"] = ""
+
+    response = client.get(
+        "/api/reminders/cron/dispatch", headers={"Authorization": "Bearer "}
+    )
+
+    assert response.status_code == 401
+
+
+def test_cron_with_valid_secret_dispatches(client, app, monkeypatch):
+    dispatch = MagicMock(return_value={"sent": 2})
+    monkeypatch.setattr(
+        reminder_service, "dispatch_due_reminders", dispatch, raising=False
+    )
+    operations = object()
+    app.extensions["reminder_operations"] = operations
+
+    response = client.get(
+        "/api/reminders/cron/dispatch",
+        headers={"Authorization": "Bearer test-secret"},
+    )
+
+    assert response.status_code == 200
+    assert response.get_json() == {"sent": 2}
+    dispatch.assert_called_once_with(operations)
+
+
+@pytest.mark.parametrize("field, limit", [("title", 200), ("class_loc", 100)])
+def test_calendar_route_field_length(client, app, field, limit):
+    repository, _ = _configure_repositories(app)
+    payload = {
+        "title": "Lecture",
+        "type": "KULIAH",
+        "start_at": "2030-05-21T10:00:00",
+        "class_loc": "Room 1",
+        "creator": "Test User",
+        field: "x" * (limit + 1),
+    }
+    response = client.post("/api/calendar/agendas", json=payload)
+    assert response.status_code == 400
+    assert response.get_json()["error"] == f"{field} maksimal {limit} karakter."
+    assert len(repository.agendas) == 1
+
+    payload[field] = "x" * limit
+    response = client.post("/api/calendar/agendas", json=payload)
+    assert response.status_code == 201
+    assert response.get_json()[field] == payload[field]

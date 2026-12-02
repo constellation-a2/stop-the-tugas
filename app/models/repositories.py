@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import uuid
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import datetime
@@ -196,7 +195,6 @@ class PostgresMaterialsRepository:
         content: bytes,
     ) -> Material:
         storage = self._require_storage()
-        storage_key = f"materials/{uuid.uuid4().hex}.pdf"
         with _transaction(self._connection_factory) as connection:
             course = (
                 course_model.get_course(connection, course_id)
@@ -204,18 +202,17 @@ class PostgresMaterialsRepository:
                 else course_model.get_course_by_label(connection, course_label)
             )
             if course is None:
-                raise ValueError("Selected course does not exist.")
+                raise LookupError("Mata kuliah tidak ditemukan.")
             row = material_model.create_material(
                 connection,
                 title=title,
                 file_nm=file_name,
-                file_pth=storage_key,
                 file_sz=size_bytes,
                 mime_type=content_type,
                 course_id=course["course_id"],
                 creator=creator,
             )
-            storage.upload(storage_key, content)
+            storage.put_pdf(int(row["material_id"]), content)
             full_row = material_model.get_material(connection, row["material_id"])
 
         if full_row is None:
@@ -230,21 +227,21 @@ class PostgresMaterialsRepository:
     def get_material_file(self, material_id: str) -> MaterialFile | None:
         storage = self._require_storage()
         with _connection(self._connection_factory) as connection:
-            row = material_model.get_material(connection, int(material_id))
+            row = material_model.get_material_file(connection, int(material_id))
         if row is None:
             return None
         return MaterialFile(
             file_name=row["file_nm"],
-            content=storage.download(row["file_pth"]),
+            content=storage.get_pdf(int(material_id)),
         )
 
     def delete_material(self, material_id: str) -> bool:
         storage = self._require_storage()
         with _transaction(self._connection_factory) as connection:
-            row = material_model.get_material(connection, int(material_id))
+            row = material_model.get_material_file(connection, int(material_id))
             if row is None:
                 return False
-            storage.delete(row["file_pth"])
+            storage.delete_pdf(int(material_id))
             deleted = material_model.delete_material(connection, int(material_id))
             return deleted is not None
 

@@ -34,23 +34,30 @@
 - **Frontend & Client Logic:** HTML5, CSS3, JavaScript (including Service Worker `sw.js` for Web Push), & PyScript
 - **Database:** PostgreSQL hosted on [Neon](https://neon.tech) (modeled with Oracle Data Modeler)
 - **Scheduling & Push:** Scheduled cron jobs (`WIB / Asia/Jakarta`), Web Push API, VAPID, & Service Worker
-- **File Storage:** Persistent object storage (e.g., Vercel Blob / Supabase Storage) for PDFs on serverless deployment (avoiding ephemeral local disk on Vercel)
+- **File Storage:** PDF files are stored in private S3-compatible Object Storage. Neon PostgreSQL stores material metadata and the API retrieval path in `file_pth`; the API streams files from the bucket. No ephemeral local-disk storage is used in deployment.
 - **Deployment:** [Vercel](https://vercel.com/docs/deployments)
 
-The Flask app factory registers the calendar, materials, and reminder blueprints, including the versioned `/api/v1` API. PostgreSQL, S3-compatible object storage, and Web Push adapters are initialized from environment configuration. Endpoints return `503 Service Unavailable` when a required service is missing or unreachable.
+The Flask app factory registers the legacy `/api/...` routes and the documented
+`/api/v1` API. PostgreSQL, private S3-compatible object storage, and Web Push
+adapters are initialized from environment configuration. Database-dependent
+endpoints return `503 Service Unavailable` when a required service is missing
+or unreachable.
 
 ## ⚙️ Local Configuration
 
 Install dependencies and copy [`.env.example`](.env.example) to `.env` in the
 repository root. Set `DATABASE_URL` to a PostgreSQL connection string (Neon
-connections should use `sslmode=require`). The app loads this file for local
-development; it does not perform a database connection until a request needs
-one. See [`docs/api.md`](docs/api.md#configuration-and-deployment) for the
-optional object-storage and Web Push settings.
+connections should use `sslmode=require`). Configure S3 variables for persistent
+PDF storage, VAPID variables for Web Push, and `CRON_SECRET` for scheduled
+dispatch. The app loads `.env` locally but does not connect to PostgreSQL until
+a database-backed request. See [`docs/api.md`](docs/api.md#configuration-and-deployment)
+for the full configuration reference.
 
 For Vercel deployments, configure these variables in the project's environment
 settings instead of relying on a local `.env` file. Never commit `.env` or
-service credentials.
+service credentials. Material metadata is stored in Neon, while the PDF objects
+are stored privately and streamed through `/api/v1/materials/{material_id}/file`;
+`file_pth` and `file_url` expose this API path, not object credentials.
 
 ---
 
@@ -59,9 +66,22 @@ service credentials.
 Database artifacts created in **Oracle Data Modeler** and adapted for **PostgreSQL (Neon)** are stored in the `database/` directory:
 
 - **ERD & Oracle Data Modeler Project:** `database/erd/stop_the_tugas.dmd`, the `database/erd/stop_the_tugas/` project folder, and exported diagram image(s) (e.g., `database/erd/erd-diagram.png`).
-- **Physical Schema (DDL):** `database/physical/schema.sql` and development/demo seed data in `database/physical/seed.sql`.
-- **Migration & Seed Commands:** Run `python -m database.migrate` and, separately, `python -m database.seed`; see [`database/README.md`](database/README.md) for setup and safety notes.
-- **Database Notes:** See `database/README.md` for table definitions, migration history, `TIMESTAMPTZ` / `WIB` handling, `ON DELETE CASCADE` reminder cleanup, and `claimed_at` cron locking.
+- **Physical Schema (DDL):** [`database/physical/schema.sql`](database/physical/schema.sql) is the consolidated reference; per-table migrations are under [`migrations/`](migrations/).
+- **Migration & Seed Commands:** Use `python -m database.migrate` and then `python -m database.seed`; see [`database/README.md`](database/README.md) for transactionality and safety notes.
+- **Database Notes:** See [`database/README.md`](database/README.md) for `TIMESTAMPTZ` / WIB handling, reminder cascade cleanup, and cron locking.
+
+### Applying migrations and demo data
+
+With the runner, migrations are applied transactionally and recorded so they
+are skipped on subsequent runs:
+
+```powershell
+python -m database.migrate
+python -m database.seed
+```
+
+The migration runner applies the consolidated `physical/schema.sql`; demo seed
+data is separately recorded and skipped on repeat runs. Do not seed production.
 
 ---
 
@@ -93,8 +113,9 @@ We coordinate work across **Team B**, **Team C**, **Team D**, **UI/UX**, and **F
     - [`ci.yml`](.github/workflows/ci.yml) — GitHub Actions CI running lint and `pytest` on PRs to `dev`
 - [`api/`](api/) — Serverless entrypoint for Vercel deployment
 - [`app/`](app/)
-  - [`__init__.py`](app/__init__.py) — Flask app initialization and configuration
+  - [`__init__.py`](app/__init__.py) — Flask factory and registration of legacy and `/api/v1` routes
   - [`models/`](app/models/) — PostgreSQL (Neon) data access / queries
+  - [`services/api_adapters.py`](app/services/api_adapters.py) — PostgreSQL adapters for `/api/v1`
   - [`routes/`](app/routes/)
     - [`reminder.py`](app/routes/reminder.py) — Push subscription & reminder/cron endpoints (Team B)
     - [`calendar.py`](app/routes/calendar.py) — Calendar & daily/monthly schedule endpoints (Team C)
@@ -103,23 +124,23 @@ We coordinate work across **Team B**, **Team C**, **Team D**, **UI/UX**, and **F
   - [`static/`](app/static/)
     - [`css/`](app/static/css/) — Stylesheets
     - [`js/`](app/static/js/) — Client scripts & Service Worker (`sw.js`)
-    - [`uploads/`](app/static/uploads/) — Local upload storage for PDF files (local dev only)
   - [`templates/`](app/templates/) — HTML templates & PyScript integration
 - [`database/`](database/)
   - [`erd/`](database/erd/) — Oracle Data Modeler (`.dmd`), project folder, & ERD exports
-  - [`physical/`](database/physical/) — Physical SQL scripts (`schema.sql`, `seed.sql`)
+  - [`physical/`](database/physical/) — Consolidated schema reference and demo seed (`schema.sql`, `seed.sql`)
   - [`migrate.py`](database/migrate.py) / [`seed.py`](database/seed.py) — Separate PostgreSQL migration and demo-seed runners
   - [`README.md`](database/README.md) — Database setup and command instructions
 - [`design/`](design/) — UI/UX notes, design tokens, & screen references
 - [`docs/`](docs/) — Flowcharts, algorithms, & technical documentation
-- [`migrations/`](migrations/) — Database migration / SQL initialization scripts
+- [`migrations/`](migrations/) — Ordered per-table PostgreSQL migrations
+- [`requirements-dev.txt`](requirements-dev.txt) — Test and lint dependencies, including pinned Ruff
 - [`tests/`](tests/)
   - [`conftest.py`](tests/conftest.py) — Shared `pytest` fixtures (Flask client, PDFs, WIB time helpers)
   - [`unit/`](tests/unit/) — Unit tests for WIB reminders, calendar rules, and PDF validation
   - [`integration/`](tests/integration/) — Integration tests for cron locking, agenda routes, and PDF CRD routes
   - [`fixtures/`](tests/fixtures/) — Sample test files and PDF fixtures
 - [`AGENTS.md`](AGENTS.md) — AI coding agent guidelines and Python best practices
-- [`.env.example`](.env.example) — Example environment variables (VAPID, DB, Cron secret)
+- [`.env.example`](.env.example) — Example environment variables (PostgreSQL, S3-compatible storage, API/server, VAPID, cron secret)
 - [`requirements.txt`](requirements.txt) — Python dependencies
 - [`vercel.json`](vercel.json) — Vercel build, routing, & cron configuration
 - [`CONTRIBUTING.md`](CONTRIBUTING.md) — Contribution, branching, & team workflow guidelines

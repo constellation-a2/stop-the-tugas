@@ -54,6 +54,10 @@ def validate_agenda(agenda: Agenda) -> Agenda:
         raise AgendaValidationError("Agenda ID is required.")
     if not agenda.title.strip():
         raise AgendaValidationError("Agenda title is required.")
+    if len(agenda.title) > 200:
+        raise AgendaValidationError("title maksimal 200 karakter.")
+    if len(agenda.class_loc or "") > 100:
+        raise AgendaValidationError("class_loc maksimal 100 karakter.")
     if agenda.kind not in ("TUGAS", "KULIAH"):
         raise AgendaValidationError("Agenda kind must be TUGAS or KULIAH.")
     if agenda.kind == "KULIAH" and not (agenda.class_loc or "").strip():

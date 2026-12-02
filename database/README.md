@@ -3,7 +3,8 @@
 The PostgreSQL DDL and demo data remain in
 [`physical/schema.sql`](./physical/schema.sql) and
 [`physical/seed.sql`](./physical/seed.sql). Python runners apply those files
-without duplicating their contents.
+without duplicating their contents. The equivalent per-table SQL files are in
+the repository-root [`migrations/`](../migrations/) directory.
 
 ## Setup
 
@@ -31,9 +32,11 @@ This applies `physical/schema.sql` transactionally and records
 `001_initial_schema` in the private `stt_schema_migrations` table. Successful
 migrations are skipped on subsequent runs. An advisory transaction lock
 prevents concurrent migration commands from applying the same version twice.
-Add future SQL files under `database/migrations/` and append their paths to
-`MIGRATIONS` in `migrate.py` with new, increasing identifiers; do not edit an
-already-applied migration.
+
+The numbered files in `../migrations/` are the table-by-table SQL equivalent
+for manual `psql` migrations. Choose either the Python runner or the numbered
+SQL files for a database; do not apply both. Future schema changes must be
+versioned and documented without editing an already-applied migration.
 
 ## Apply demo seed data
 

@@ -1,132 +1,101 @@
-"""Reminder route tests using injected operations."""
+"""Contract tests for reminder and Web Push endpoints."""
 
 
-class FakeReminderOperations:
-    def __init__(self) -> None:
-        self.saved: list[tuple[str, str, str]] = []
-        self.removed: list[str] = []
-        self.dispatch_count = 0
+def test_get_vapid_public_key(client, app):
+    app.config["VAPID_PUBLIC_KEY"] = "test-public-key"
 
-    def save_subscription(self, endpoint: str, p256dh: str, auth: str) -> None:
-        self.saved.append((endpoint, p256dh, auth))
-
-    def remove_subscription(self, endpoint: str) -> None:
-        self.removed.append(endpoint)
-
-    def dispatch_due_reminders(self) -> dict[str, int]:
-        self.dispatch_count += 1
-        return {"sent": 2}
-
-
-def _configure_operations(app) -> FakeReminderOperations:
-    operations = FakeReminderOperations()
-    app.extensions["reminder_operations"] = operations
-    return operations
-
-
-VALID_SUBSCRIPTION = {
-    "endpoint": "https://push.example.com/abc",
-    "keys": {"p256dh": "key-p256dh", "auth": "key-auth"},
-}
-
-
-def test_get_vapid_public_key(client):
-    response = client.get("/api/reminders/vapid-public-key")
+    response = client.get("/api/v1/reminders/vapid-public-key")
 
     assert response.status_code == 200
-    assert response.get_json() == {"public_key": "test-public-key"}
+    assert response.get_json() == {"data": {"public_key": "test-public-key"}}
 
 
-def test_subscribe_success(client, app):
-    operations = _configure_operations(app)
+def test_get_vapid_public_key_without_configuration_returns_503(client, app):
+    app.config["VAPID_PUBLIC_KEY"] = ""
 
-    response = client.post("/api/reminders/subscribe", json=VALID_SUBSCRIPTION)
-
-    assert response.status_code == 201
-    assert operations.saved == [
-        ("https://push.example.com/abc", "key-p256dh", "key-auth")
-    ]
-
-
-def test_subscribe_missing_fields_returns_400(client, app):
-    operations = _configure_operations(app)
-
-    response = client.post(
-        "/api/reminders/subscribe",
-        json={"endpoint": "https://push.example.com/abc", "keys": {}},
-    )
-
-    assert response.status_code == 400
-    assert operations.saved == []
-
-
-def test_subscribe_without_json_returns_400(client):
-    response = client.post("/api/reminders/subscribe")
-
-    assert response.status_code == 400
-
-
-def test_unsubscribe_success(client, app):
-    operations = _configure_operations(app)
-
-    response = client.post(
-        "/api/reminders/unsubscribe",
-        json={"endpoint": "https://push.example.com/abc"},
-    )
-
-    assert response.status_code == 200
-    assert operations.removed == ["https://push.example.com/abc"]
-
-
-def test_unsubscribe_missing_endpoint_returns_400(client):
-    response = client.post("/api/reminders/unsubscribe", json={})
-
-    assert response.status_code == 400
-
-
-def test_cron_without_authorization_returns_401(client, app):
-    operations = _configure_operations(app)
-
-    response = client.get("/api/reminders/cron/dispatch")
-
-    assert response.status_code == 401
-    assert operations.dispatch_count == 0
-
-
-def test_cron_with_wrong_secret_returns_401(client):
-    response = client.get(
-        "/api/reminders/cron/dispatch", headers={"Authorization": "Bearer salah"}
-    )
-
-    assert response.status_code == 401
-
-
-def test_cron_rejected_when_secret_not_configured(app, client):
-    app.config["CRON_SECRET"] = ""
-
-    response = client.get(
-        "/api/reminders/cron/dispatch",
-        headers={"Authorization": "Bearer test-secret"},
-    )
-
-    assert response.status_code == 401
-
-
-def test_cron_with_valid_secret_dispatches(client, app):
-    operations = _configure_operations(app)
-
-    response = client.get(
-        "/api/reminders/cron/dispatch",
-        headers={"Authorization": "Bearer test-secret"},
-    )
-
-    assert response.status_code == 200
-    assert response.get_json() == {"sent": 2}
-    assert operations.dispatch_count == 1
-
-
-def test_reminder_routes_report_missing_operations(client):
-    response = client.post("/api/reminders/subscribe", json=VALID_SUBSCRIPTION)
+    response = client.get("/api/v1/reminders/vapid-public-key")
 
     assert response.status_code == 503
-    assert "not configured" in response.get_json()["error"].lower()
+    assert response.get_json()["error"]["code"] == "service_unavailable"
+
+
+def test_save_subscription_without_required_fields_returns_400(client):
+    response = client.put(
+        "/api/v1/reminders/subscriptions",
+        json={"endpoint": "https://push.example/subscription"},
+    )
+
+    assert response.status_code == 400
+    assert response.get_json()["error"]["code"] == "validation_error"
+
+
+def test_delete_subscription(client, services):
+    deleted_endpoints = []
+    services.delete_subscription = deleted_endpoints.append
+
+    response = client.delete(
+        "/api/v1/reminders/subscriptions",
+        json={"endpoint": "https://push.example/subscription"},
+    )
+
+    assert response.status_code == 200
+    assert response.get_json() == {"data": {"deleted": True}}
+    assert deleted_endpoints == ["https://push.example/subscription"]
+
+
+def test_delete_subscription_missing_endpoint_returns_400(client, services):
+    deleted_endpoints = []
+    services.delete_subscription = deleted_endpoints.append
+
+    response = client.delete("/api/v1/reminders/subscriptions", json={})
+
+    assert response.status_code == 400
+    assert response.get_json()["error"]["code"] == "validation_error"
+    assert deleted_endpoints == []
+
+
+def test_dispatch_without_authorization_returns_401(client, app, services):
+    app.config["CRON_SECRET"] = ""
+    dispatch_calls = []
+    services.dispatch_reminders = lambda: dispatch_calls.append(True)
+
+    response = client.post("/api/v1/reminders/dispatch")
+
+    assert response.status_code == 401
+    assert response.get_json()["error"]["code"] == "unauthorized"
+    assert dispatch_calls == []
+
+
+def test_dispatch_with_invalid_token_returns_401(client, app, services):
+    app.config["CRON_SECRET"] = "test-cron-secret"
+    dispatch_calls = []
+    services.dispatch_reminders = lambda: dispatch_calls.append(True)
+
+    response = client.post(
+        "/api/v1/reminders/dispatch",
+        headers={"Authorization": "Bearer invalid-token"},
+    )
+
+    assert response.status_code == 401
+    assert response.get_json()["error"]["code"] == "unauthorized"
+    assert dispatch_calls == []
+
+
+def test_dispatch_with_valid_token_returns_summary(client, app, services):
+    app.config["CRON_SECRET"] = "test-cron-secret"
+    summary = {"claimed": 12, "sent": 11, "failed": 1}
+    dispatch_calls = []
+
+    def dispatch():
+        dispatch_calls.append(True)
+        return summary
+
+    services.dispatch_reminders = dispatch
+    response = client.post(
+        "/api/v1/reminders/dispatch",
+        headers={"Authorization": "Bearer test-cron-secret"},
+    )
+
+    assert response.status_code == 200
+    assert response.get_json() == {"data": summary}
+    assert dispatch_calls == [True]

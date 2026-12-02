@@ -8,6 +8,7 @@ from flask import jsonify, request
 
 from app.services.errors import ServiceUnavailableError
 
+
 def error_response(code: str, message: str, status: int):
     return jsonify({"error": {"code": code, "message": message}}), status
 
@@ -25,7 +26,7 @@ def require_adapter(services: Any, operation: str):
 def unavailable():
     return error_response(
         "service_unavailable",
-        "Integrasi backend, Web Push, atau storage belum tersedia.",
+        "Integrasi database, Web Push, atau object storage belum tersedia.",
         503,
     )
 

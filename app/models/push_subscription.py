@@ -5,7 +5,14 @@ Subscriptions are not linked to any user (the MVP has no login system).
 
 from __future__ import annotations
 
-from app.models.db import Connection, Row, execute, fetch_all, fetch_one, fetch_returning
+from app.models.db import (
+    Connection,
+    Row,
+    execute,
+    fetch_all,
+    fetch_one,
+    fetch_returning,
+)
 
 _COLUMNS = "subscription_id, endpoint, p256dh, auth, created_at"
 
@@ -63,5 +70,6 @@ def delete_subscription_by_endpoint(conn: Connection, endpoint: str) -> bool:
         ``True`` if at least one row was deleted.
     """
     return (
-        execute(conn, "DELETE FROM push_subscription WHERE endpoint = %s", (endpoint,)) > 0
+        execute(conn, "DELETE FROM push_subscription WHERE endpoint = %s", (endpoint,))
+        > 0
     )

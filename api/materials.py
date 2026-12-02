@@ -7,6 +7,9 @@ import os
 from typing import Any
 
 from flask import Blueprint, request, send_file
+from flask.typing import ResponseReturnValue
+from werkzeug.datastructures import FileStorage
+from werkzeug.exceptions import RequestEntityTooLarge
 
 try:
     from .common import (
@@ -25,16 +28,20 @@ except ImportError:
         unavailable,
     )
 
-
 MAX_PDF_SIZE = 10485760
 
 
-def validate_pdf_upload():
+def validate_pdf_upload() -> tuple[FileStorage | None, ResponseReturnValue | None]:
+    """Validate the uploaded filename, MIME type, size, and PDF signature."""
     if "file" not in request.files:
         return None, error_response("validation_error", "File PDF wajib dipilih.", 400)
     uploaded = request.files["file"]
     if not uploaded.filename:
         return None, error_response("validation_error", "File PDF wajib dipilih.", 400)
+    if len(uploaded.filename) > 255:
+        return None, error_response(
+            "validation_error", "file_nm maksimal 255 karakter.", 400
+        )
     if not uploaded.filename.lower().endswith(".pdf"):
         return None, error_response("invalid_pdf", "Ekstensi file harus .pdf.", 415)
     if uploaded.mimetype != "application/pdf":
@@ -62,39 +69,64 @@ def validate_pdf_upload():
 
 
 def create_blueprint(services: Any) -> Blueprint:
-    blueprint = Blueprint("materials_v1", __name__)
+    blueprint = Blueprint("api_materials", __name__)
+
+    @blueprint.errorhandler(RequestEntityTooLarge)
+    def file_too_large(_error: RequestEntityTooLarge) -> ResponseReturnValue:
+        return error_response("file_too_large", "Ukuran file melebihi 10 MiB.", 413)
 
     @blueprint.get("/api/v1/materials")
-    def list_materials():
+    def list_materials() -> ResponseReturnValue:
         course_id = request.args.get("course_id")
-        if course_id is not None and not course_id.isdecimal():
-            return error_response(
-                "validation_error", "course_id harus berupa integer.", 400
-            )
+        if course_id is None:
+            parsed_course_id = None
+        else:
+            try:
+                parsed_course_id = int(course_id)
+            except ValueError:
+                return error_response(
+                    "bad_request", "course_id harus berupa integer.", 400
+                )
+            if parsed_course_id < 1:
+                return error_response(
+                    "validation_error", "course_id harus integer positif.", 400
+                )
+
         handler = require_adapter(services, "list_materials")
         if handler is None:
             return unavailable()
-        data, failure = invoke_adapter(
-            handler, course_id or request.args.get("course_label")
-        )
+        data, failure = invoke_adapter(handler, parsed_course_id)
         if failure is not None:
             return failure
         return success_response(data)
 
     @blueprint.post("/api/v1/materials")
-    def upload_material():
+    def upload_material() -> ResponseReturnValue:
         course_id = request.form.get("course_id")
-        course_label = request.form.get("course_label")
         title = request.form.get("title")
         creator = request.form.get("creator")
-        if not (isinstance(course_id, str) and course_id.strip()) and not (
-            isinstance(course_label, str) and course_label.strip()
-        ):
+        if not isinstance(course_id, str) or not course_id.strip():
             return error_response("validation_error", "course_id wajib diisi.", 400)
+        try:
+            parsed_course_id = int(course_id)
+        except ValueError:
+            return error_response("bad_request", "course_id harus berupa integer.", 400)
+        if parsed_course_id < 1:
+            return error_response(
+                "validation_error", "course_id harus integer positif.", 400
+            )
         if not isinstance(title, str) or not title.strip():
             return error_response("validation_error", "title wajib diisi.", 400)
         if not isinstance(creator, str) or not creator.strip():
             return error_response("validation_error", "creator wajib diisi.", 400)
+
+        title = title.strip()
+        creator = creator.strip()
+        for field, value, limit in (("title", title, 200), ("creator", creator, 100)):
+            if len(value) > limit:
+                return error_response(
+                    "validation_error", f"{field} maksimal {limit} karakter.", 400
+                )
 
         uploaded, upload_error = validate_pdf_upload()
         if upload_error is not None:
@@ -106,24 +138,25 @@ def create_blueprint(services: Any) -> Blueprint:
         try:
             data, failure = invoke_adapter(
                 handler,
-                course_id=course_id,
-                course_label=course_label,
+                course_id=parsed_course_id,
                 title=title,
                 creator=creator,
                 file=uploaded,
             )
-        except ValueError as exc:
+        except LookupError as exc:
+            return error_response("not_found", str(exc), 404)
+        except (TypeError, ValueError) as exc:
             return error_response("validation_error", str(exc), 400)
         if failure is not None:
             return failure
         return success_response(data, 201)
 
     @blueprint.get("/api/v1/materials/<int:material_id>")
-    def get_material(material_id: int):
+    def get_material(material_id: int) -> ResponseReturnValue:
         handler = require_adapter(services, "get_material")
         if handler is None:
             return unavailable()
-        data, failure = invoke_adapter(handler, str(material_id))
+        data, failure = invoke_adapter(handler, material_id)
         if failure is not None:
             return failure
         if data is None:
@@ -131,11 +164,14 @@ def create_blueprint(services: Any) -> Blueprint:
         return success_response(data)
 
     @blueprint.get("/api/v1/materials/<int:material_id>/file")
-    def get_material_file(material_id: int):
+    def get_material_file(material_id: int) -> ResponseReturnValue:
         handler = require_adapter(services, "get_material_file")
         if handler is None:
             return unavailable()
-        result, failure = invoke_adapter(handler, str(material_id))
+        try:
+            result, failure = invoke_adapter(handler, material_id)
+        except LookupError as exc:
+            return error_response("not_found", str(exc), 404)
         if failure is not None:
             return failure
         if result is None:
@@ -149,11 +185,14 @@ def create_blueprint(services: Any) -> Blueprint:
         )
 
     @blueprint.delete("/api/v1/materials/<int:material_id>")
-    def delete_material(material_id: int):
+    def delete_material(material_id: int) -> ResponseReturnValue:
         handler = require_adapter(services, "delete_material")
         if handler is None:
             return unavailable()
-        deleted, failure = invoke_adapter(handler, str(material_id))
+        try:
+            deleted, failure = invoke_adapter(handler, material_id)
+        except LookupError as exc:
+            return error_response("not_found", str(exc), 404)
         if failure is not None:
             return failure
         if deleted is False:

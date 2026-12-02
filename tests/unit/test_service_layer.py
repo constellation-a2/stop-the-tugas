@@ -153,6 +153,7 @@ def test_calendar_service_route_contract_groups_serializes_and_schedules() -> No
             "title": "Project",
             "type": "TUGAS",
             "start_at": "2030-05-20T10:00:00",
+            "creator": "Test User",
         },
     )
 

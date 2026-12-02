@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from contextlib import closing
 from datetime import date, datetime
 from typing import Any
 
@@ -17,12 +18,14 @@ from app.models.repositories import (
 )
 from app.services import materials_service
 from app.services.reminder_service import build_reminders
-from app.services.time_service import parse_datetime, to_wib
+from app.services.time_service import WIB, parse_datetime
 
 
 def _serialize(value: Any) -> Any:
     if isinstance(value, datetime):
-        return to_wib(value).isoformat()
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("Database timestamps must be timezone-aware.")
+        return value.astimezone(WIB).isoformat()
     if isinstance(value, date):
         return value.isoformat()
     if isinstance(value, dict):
@@ -38,13 +41,10 @@ def _material_payload(material: materials_service.Material) -> dict[str, Any]:
         "title": material.title,
         "file_nm": material.file_name,
         "file_pth": material.storage_key,
+        "file_url": material.storage_key,
         "file_sz": material.size_bytes,
         "mime_type": material.content_type,
-        "uploaded_at": (
-            to_wib(material.uploaded_at).isoformat()
-            if material.uploaded_at is not None
-            else None
-        ),
+        "uploaded_at": _serialize(material.uploaded_at),
         "course_id": material.course_id,
         "course_code": material.course_code,
         "course_name": material.course_label,
@@ -66,22 +66,22 @@ class PostgresApiServices:
         self._reminder_operations = reminder_operations
 
     def list_courses(self) -> list[dict[str, Any]]:
-        with self._connection_factory() as connection:
+        with closing(self._connection_factory()) as connection:
             return _serialize(course_model.list_courses(connection))
 
     def list_agendas_month(self, year: int, month: int) -> list[str]:
-        with self._connection_factory() as connection:
+        with closing(self._connection_factory()) as connection:
             days = agenda_model.list_dates_with_agenda(connection, year, month)
         return [day.isoformat() for day in days]
 
     def list_agendas_day(self, date_value: str) -> list[dict[str, Any]]:
         selected_date = date.fromisoformat(date_value)
-        with self._connection_factory() as connection:
+        with closing(self._connection_factory()) as connection:
             rows = agenda_model.list_agendas_on_date(connection, selected_date)
         return _serialize(rows)
 
     def create_agenda(self, payload: Mapping[str, Any]) -> dict[str, Any]:
-        agenda_type = payload.get("agenda_typ", payload.get("agenda_type"))
+        agenda_type = payload.get("agenda_typ")
         title = payload.get("title")
         creator = payload.get("creator")
         description = payload.get("description")
@@ -95,23 +95,23 @@ class PostgresApiServices:
         course_id = self._course_id(payload)
         class_loc = payload.get("class_loc")
         if agenda_type == "TUGAS":
-            due_value = payload.get("deadline_dttm", payload.get("due_at"))
-            if not isinstance(due_value, str):
+            due_value = payload.get("deadline_dttm")
+            if not isinstance(due_value, (str, datetime)):
                 raise ValueError("deadline_dttm wajib diisi untuk TUGAS.")
             deadline = parse_datetime(due_value)
             starts = ends = None
             event_at = deadline
         elif agenda_type == "KULIAH":
-            start_value = payload.get("start_dttm", payload.get("starts_at"))
-            end_value = payload.get("end_dttm", payload.get("ends_at"))
-            if not isinstance(start_value, str):
+            start_value = payload.get("start_dttm")
+            end_value = payload.get("end_dttm")
+            if not isinstance(start_value, (str, datetime)):
                 raise ValueError("start_dttm wajib diisi untuk KULIAH.")
             if not isinstance(class_loc, str) or not class_loc.strip():
                 raise ValueError("class_loc wajib diisi untuk KULIAH.")
-            if end_value is not None and not isinstance(end_value, str):
+            if end_value is not None and not isinstance(end_value, (str, datetime)):
                 raise ValueError("end_dttm harus berupa timestamp.")
             starts = parse_datetime(start_value)
-            ends = parse_datetime(end_value) if isinstance(end_value, str) else None
+            ends = parse_datetime(end_value) if end_value is not None else None
             if ends is not None and ends < starts:
                 raise ValueError("end_dttm tidak boleh lebih awal dari start_dttm.")
             event_at = starts
@@ -119,7 +119,10 @@ class PostgresApiServices:
         else:
             raise ValueError("agenda_typ harus TUGAS atau KULIAH.")
 
-        with self._connection_factory() as connection, db.transaction(connection):
+        with (
+            closing(self._connection_factory()) as connection,
+            db.transaction(connection),
+        ):
             row = agenda_model.create_agenda(
                 connection,
                 title=title.strip(),
@@ -144,21 +147,23 @@ class PostgresApiServices:
             raise RuntimeError("Agenda dibuat tetapi tidak dapat dibaca kembali.")
         return _serialize(result)
 
-    def delete_agenda(self, agenda_id: str) -> bool:
-        with self._connection_factory() as connection, db.transaction(connection):
+    def delete_agenda(self, agenda_id: str | int) -> bool:
+        with (
+            closing(self._connection_factory()) as connection,
+            db.transaction(connection),
+        ):
             return agenda_model.delete_agenda(connection, int(agenda_id))
 
     def list_materials(
-        self,
-        course_filter: str | None = None,
+        self, course_filter: int | str | None = None
     ) -> list[dict[str, Any]]:
-        if course_filter is not None and course_filter.isdecimal():
-            try:
-                identifier = int(course_filter)
-            except ValueError as exc:
-                raise ValueError("course_id harus berupa integer.") from exc
+        if isinstance(course_filter, int) and not isinstance(course_filter, bool):
             materials = self._materials_repository.list_materials_by_course_id(
-                identifier
+                course_filter
+            )
+        elif isinstance(course_filter, str) and course_filter.isdecimal():
+            materials = self._materials_repository.list_materials_by_course_id(
+                int(course_filter)
             )
         else:
             materials = self._materials_repository.list_materials(course_filter)
@@ -168,27 +173,24 @@ class PostgresApiServices:
         uploaded = payload.get("file")
         if uploaded is None:
             raise ValueError("File PDF wajib diunggah.")
-        course_label = payload.get("course_label")
-        course_id = payload.get("course_id")
-        selected_course_id = None
-        if course_id is not None:
-            try:
-                selected_course_id = int(course_id)
-                with self._connection_factory() as connection:
-                    course = course_model.get_course(connection, selected_course_id)
-            except (TypeError, ValueError) as exc:
-                raise ValueError("course_id harus berupa integer.") from exc
-            if course is None:
-                raise ValueError("Mata kuliah tidak ditemukan.")
-            course_label = course["course_name"]
-        if not isinstance(course_label, str) or not course_label.strip():
-            raise ValueError("course_id wajib diisi.")
+        raw_course_id = payload.get("course_id")
+        if isinstance(raw_course_id, bool):
+            raise TypeError("course_id harus berupa integer.")
+        try:
+            course_id = int(raw_course_id)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("course_id harus berupa integer.") from exc
+        if course_id < 1:
+            raise ValueError("course_id harus integer positif.")
 
+        course_label = payload.get("course_label")
+        if not isinstance(course_label, str):
+            course_label = ""
         content = uploaded.read()
         material = materials_service.create_material(
             self._materials_repository,
             course_label=course_label,
-            course_id=selected_course_id,
+            course_id=course_id,
             title=payload.get("title", ""),
             creator=payload.get("creator", ""),
             file_name=uploaded.filename or "",
@@ -197,18 +199,18 @@ class PostgresApiServices:
         )
         return _material_payload(material)
 
-    def get_material(self, material_id: str) -> dict[str, Any] | None:
-        material = self._materials_repository.get_material(material_id)
+    def get_material(self, material_id: str | int) -> dict[str, Any] | None:
+        material = self._materials_repository.get_material(str(material_id))
         return _material_payload(material) if material is not None else None
 
-    def get_material_file(self, material_id: str) -> tuple[bytes, str] | None:
-        stored = self._materials_repository.get_material_file(material_id)
+    def get_material_file(self, material_id: str | int) -> tuple[bytes, str] | None:
+        stored = self._materials_repository.get_material_file(str(material_id))
         if stored is None:
             return None
         return stored.content, stored.file_name
 
-    def delete_material(self, material_id: str) -> bool:
-        return self._materials_repository.delete_material(material_id)
+    def delete_material(self, material_id: str | int) -> bool:
+        return self._materials_repository.delete_material(str(material_id))
 
     def save_subscription(self, payload: Mapping[str, Any]) -> dict[str, Any]:
         keys = payload.get("keys")
@@ -234,27 +236,23 @@ class PostgresApiServices:
     def _course_id(self, payload: Mapping[str, Any]) -> int | None:
         course_id = payload.get("course_id")
         if course_id is not None:
-            if isinstance(course_id, bool):
+            if isinstance(course_id, bool) or not isinstance(course_id, int):
                 raise ValueError("course_id harus berupa integer.")
-            if isinstance(course_id, int):
-                identifier = course_id
-            elif isinstance(course_id, str) and course_id.isdecimal():
-                identifier = int(course_id)
-            else:
-                raise ValueError("course_id harus berupa integer.")
-            with self._connection_factory() as connection:
-                course = course_model.get_course(connection, identifier)
+            if course_id < 1:
+                raise ValueError("course_id harus integer positif.")
+            with closing(self._connection_factory()) as connection:
+                course = course_model.get_course(connection, course_id)
             if course is None:
-                raise ValueError("Mata kuliah tidak ditemukan.")
-            return identifier
+                raise LookupError("Mata kuliah tidak ditemukan.")
+            return course_id
 
         course_label = payload.get("course_label")
         if isinstance(course_label, str) and course_label.strip():
-            with self._connection_factory() as connection:
+            with closing(self._connection_factory()) as connection:
                 course = course_model.get_course_by_label(
                     connection, course_label.strip()
                 )
             if course is None:
-                raise ValueError("Mata kuliah tidak ditemukan.")
+                raise LookupError("Mata kuliah tidak ditemukan.")
             return int(course["course_id"])
         return None
