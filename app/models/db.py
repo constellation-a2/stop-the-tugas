@@ -13,6 +13,10 @@ from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from typing import Any
 
+import psycopg
+
+from app.services.errors import ServiceUnavailableError
+
 Row = dict[str, Any]
 Params = Sequence[Any]
 Connection = Any  # DB-API / psycopg connection
@@ -28,14 +32,15 @@ def get_connection(database_url: str | None = None) -> Connection:
         A new psycopg connection (autocommit off). The caller must close it.
 
     Raises:
-        RuntimeError: If ``DATABASE_URL`` is not set.
+        ServiceUnavailableError: If ``DATABASE_URL`` is missing or connection fails.
     """
-    import psycopg  # lazy import: unit tests do not need a live driver
-
-    url = os.environ.get("DATABASE_URL") if database_url is None else database_url
+    url = database_url or os.environ.get("DATABASE_URL")
     if not url:
-        raise RuntimeError("DATABASE_URL is not set")
-    return psycopg.connect(url)
+        raise ServiceUnavailableError("DATABASE_URL is not configured.")
+    try:
+        return psycopg.connect(url)
+    except psycopg.OperationalError as exc:
+        raise ServiceUnavailableError("Database connection is unavailable.") from exc
 
 
 @contextmanager
@@ -54,17 +59,27 @@ def transaction(conn: Connection) -> Iterator[Connection]:
         conn.rollback()
         raise
     else:
-        conn.commit()
+        try:
+            conn.commit()
+        except psycopg.OperationalError as exc:
+            raise ServiceUnavailableError(
+                "Database connection was interrupted."
+            ) from exc
 
 
 def fetch_all(conn: Connection, sql: str, params: Params = ()) -> list[Row]:
     """Run a statement and return every result row as a dict."""
-    with conn.cursor() as cur:
-        cur.execute(sql, params)
-        if cur.description is None:
-            return []
-        columns = [col[0] for col in cur.description]
-        return [dict(zip(columns, values, strict=True)) for values in cur.fetchall()]
+    try:
+        with conn.cursor() as cur:
+            cur.execute(sql, params)
+            if cur.description is None:
+                return []
+            columns = [col[0] for col in cur.description]
+            return [
+                dict(zip(columns, values, strict=True)) for values in cur.fetchall()
+            ]
+    except psycopg.OperationalError as exc:
+        raise ServiceUnavailableError("Database connection was interrupted.") from exc
 
 
 def fetch_one(conn: Connection, sql: str, params: Params = ()) -> Row | None:
@@ -87,6 +102,9 @@ def fetch_returning(conn: Connection, sql: str, params: Params = ()) -> Row:
 
 def execute(conn: Connection, sql: str, params: Params = ()) -> int:
     """Run a statement and return the number of affected rows."""
-    with conn.cursor() as cur:
-        cur.execute(sql, params)
-        return int(cur.rowcount)
+    try:
+        with conn.cursor() as cur:
+            cur.execute(sql, params)
+            return int(cur.rowcount)
+    except psycopg.OperationalError as exc:
+        raise ServiceUnavailableError("Database connection was interrupted.") from exc

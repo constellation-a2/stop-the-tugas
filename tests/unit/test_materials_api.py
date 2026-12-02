@@ -18,6 +18,13 @@ def test_list_materials(client, services):
     assert response.get_json() == {"data": []}
 
 
+def test_list_materials_rejects_non_integer_course_id(client):
+    response = client.get("/api/v1/materials?course_id=Basis%20Data")
+
+    assert response.status_code == 400
+    assert response.get_json()["error"]["code"] == "bad_request"
+
+
 def test_upload_pdf(client, services):
     services.upload_material = lambda **payload: {
         "material_id": 1,
@@ -208,9 +215,9 @@ def test_delete_material_not_found(client, services):
 @pytest.mark.parametrize("extra", [0, 1])
 def test_material_field_length(client, services, field, limit, extra):
     calls = []
-    services.upload_material = lambda **payload: calls.append(payload) or {
-        "material_id": 1
-    }
+    services.upload_material = lambda **payload: (
+        calls.append(payload) or {"material_id": 1}
+    )
     form = {"course_id": "1", "title": "Materi", "creator": "Ari"}
     filename = "materi.pdf"
     if field == "file_nm":

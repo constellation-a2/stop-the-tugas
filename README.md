@@ -37,9 +37,27 @@
 - **File Storage:** PDF files are stored in private S3-compatible Object Storage. Neon PostgreSQL stores material metadata and the API retrieval path in `file_pth`; the API streams files from the bucket. No ephemeral local-disk storage is used in deployment.
 - **Deployment:** [Vercel](https://vercel.com/docs/deployments)
 
-The Flask app factory registers both the legacy `/api/...` routes and the documented `/api/v1` API. Versioned API operations use PostgreSQL models through configured service adapters. Database-dependent endpoints return `503 Service Unavailable` when `DATABASE_URL` is unset; Web Push dispatch returns 503 until a delivery adapter is configured.
+The Flask app factory registers the legacy `/api/...` routes and the documented
+`/api/v1` API. PostgreSQL, private S3-compatible object storage, and Web Push
+adapters are initialized from environment configuration. Database-dependent
+endpoints return `503 Service Unavailable` when a required service is missing
+or unreachable.
 
-Material metadata is stored in Neon; PDF objects are stored in a private S3-compatible bucket and streamed by `/api/v1/materials/{material_id}/file`. The metadata response returns the API path from `file_pth` as `file_url`. Configure PostgreSQL, S3, API/server, and existing Web Push settings using [.env.example](.env.example). See [docs/api.md](docs/api.md) for the storage contract.
+## ⚙️ Local Configuration
+
+Install dependencies and copy [`.env.example`](.env.example) to `.env` in the
+repository root. Set `DATABASE_URL` to a PostgreSQL connection string (Neon
+connections should use `sslmode=require`). Configure S3 variables for persistent
+PDF storage, VAPID variables for Web Push, and `CRON_SECRET` for scheduled
+dispatch. The app loads `.env` locally but does not connect to PostgreSQL until
+a database-backed request. See [`docs/api.md`](docs/api.md#configuration-and-deployment)
+for the full configuration reference.
+
+For Vercel deployments, configure these variables in the project's environment
+settings instead of relying on a local `.env` file. Never commit `.env` or
+service credentials. Material metadata is stored in Neon, while the PDF objects
+are stored privately and streamed through `/api/v1/materials/{material_id}/file`;
+`file_pth` and `file_url` expose this API path, not object credentials.
 
 ---
 
@@ -48,34 +66,22 @@ Material metadata is stored in Neon; PDF objects are stored in a private S3-comp
 Database artifacts created in **Oracle Data Modeler** and adapted for **PostgreSQL (Neon)** are stored in the `database/` directory:
 
 - **ERD & Oracle Data Modeler Project:** `database/erd/stop_the_tugas.dmd`, the `database/erd/stop_the_tugas/` project folder, and exported diagram image(s) (e.g., `database/erd/erd-diagram.png`).
-- **Database migrations:** Run the numbered SQL files in `migrations/` in order, once per database. `database/physical/schema.sql` is a consolidated schema reference; the application does not apply it automatically.
-- **Demo seed data:** `database/physical/seed.sql` can optionally be run after the migrations on a development/demo database. Do not run it in production.
-- **Database Notes:** See `database/README.md` for table definitions, `TIMESTAMPTZ` / `WIB` handling, `ON DELETE CASCADE` reminder cleanup, and `claimed_at` cron locking.
+- **Physical Schema (DDL):** [`database/physical/schema.sql`](database/physical/schema.sql) is the consolidated reference; per-table migrations are under [`migrations/`](migrations/).
+- **Migration & Seed Commands:** Use `python -m database.migrate` and then `python -m database.seed`; see [`database/README.md`](database/README.md) for transactionality and safety notes.
+- **Database Notes:** See [`database/README.md`](database/README.md) for `TIMESTAMPTZ` / WIB handling, reminder cascade cleanup, and cron locking.
 
 ### Applying migrations and demo data
 
-With `psql` installed and `DATABASE_URL` set to the target PostgreSQL connection
-string, apply the migrations in numerical order. `ON_ERROR_STOP` makes `psql`
-stop if a migration fails:
+With the runner, migrations are applied transactionally and recorded so they
+are skipped on subsequent runs:
 
-```sh
-psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
-  -f migrations/001_course.sql \
-  -f migrations/002_push_subscription.sql \
-  -f migrations/003_agenda.sql \
-  -f migrations/004_material.sql \
-  -f migrations/005_reminder.sql
+```powershell
+python -m database.migrate
+python -m database.seed
 ```
 
-In PowerShell, use `$env:DATABASE_URL` in place of `"$DATABASE_URL"`.
-For development/demo data only, run the seed after all migrations:
-
-```sh
-psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f database/physical/seed.sql
-```
-
-The seed inserts sample courses, class agendas, and H-30M reminders; it is not
-idempotent and must not be run on production databases.
+The migration runner applies the consolidated `physical/schema.sql`; demo seed
+data is separately recorded and skipped on repeat runs. Do not seed production.
 
 ---
 
@@ -122,6 +128,8 @@ We coordinate work across **Team B**, **Team C**, **Team D**, **UI/UX**, and **F
 - [`database/`](database/)
   - [`erd/`](database/erd/) — Oracle Data Modeler (`.dmd`), project folder, & ERD exports
   - [`physical/`](database/physical/) — Consolidated schema reference and demo seed (`schema.sql`, `seed.sql`)
+  - [`migrate.py`](database/migrate.py) / [`seed.py`](database/seed.py) — Separate PostgreSQL migration and demo-seed runners
+  - [`README.md`](database/README.md) — Database setup and command instructions
 - [`design/`](design/) — UI/UX notes, design tokens, & screen references
 - [`docs/`](docs/) — Flowcharts, algorithms, & technical documentation
 - [`migrations/`](migrations/) — Ordered per-table PostgreSQL migrations

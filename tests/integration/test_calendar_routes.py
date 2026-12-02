@@ -93,6 +93,7 @@ def test_create_agenda_schedules_reminders(client, app):
             "title": "Project",
             "type": "TUGAS",
             "start_at": "2030-05-21T10:00:00",
+            "creator": "Test User",
         },
     )
 
@@ -112,6 +113,7 @@ def test_create_kuliah_requires_location(client, app):
             "title": "Lecture",
             "type": "KULIAH",
             "start_at": "2030-05-21T10:00:00",
+            "creator": "Test User",
         },
     )
 
@@ -191,6 +193,7 @@ def test_calendar_route_field_length(client, app, field, limit):
         "type": "KULIAH",
         "start_at": "2030-05-21T10:00:00",
         "class_loc": "Room 1",
+        "creator": "Test User",
         field: "x" * (limit + 1),
     }
     response = client.post("/api/calendar/agendas", json=payload)

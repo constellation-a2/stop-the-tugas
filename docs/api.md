@@ -44,7 +44,31 @@ pengguna, login, atau foreign key pengguna pada MVP.
   PDF dan tidak pernah dimasukkan ke JSON.
 - Endpoint yang memerlukan database, object storage, atau Web Push mengembalikan
   `503 service_unavailable` bila integrasi yang diperlukan belum dikonfigurasi.
-  Web Push dispatch tetap unavailable sampai adapter delivery tersedia.
+  Web Push dispatch memerlukan konfigurasi VAPID yang lengkap.
+
+## Konfigurasi dan deployment
+
+Untuk development lokal, salin `.env.example` menjadi `.env` di root repository
+dan isi nilai yang diperlukan. Aplikasi memuat `.env` secara otomatis tanpa
+mengganti environment variables yang sudah ada. `DATABASE_URL` harus berisi
+connection string PostgreSQL yang valid; untuk Neon, sertakan
+`sslmode=require`. Aplikasi membuka koneksi saat endpoint membutuhkan database,
+jadi service yang tidak tersedia menghasilkan response `503`.
+
+Environment variables:
+
+| Variable | Digunakan untuk | Wajib |
+| --- | --- | --- |
+| `DATABASE_URL` | PostgreSQL untuk kalender, course, reminder, dan metadata materi | Ya |
+| `S3_ENDPOINT_URL`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_REGION` | Penyimpanan PDF durable yang kompatibel dengan S3 | Untuk upload, baca file, dan hapus materi |
+| `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_CLAIM_EMAIL` | Web Push subscription key dan pengiriman reminder | Untuk Web Push |
+| `CRON_SECRET` | Bearer token endpoint dispatch reminder | Untuk menjalankan dispatch |
+
+Di Vercel, atur variable tersebut pada Project Settings → Environment Variables;
+file `.env` lokal tidak digunakan sebagai konfigurasi deployment. Jangan
+commit `.env`, connection string, access key, VAPID private key, atau cron
+secret. Menjalankan migrasi tetap merupakan langkah eksplisit; lihat
+[`database/README.md`](../database/README.md).
 
 ## 1. Mata kuliah
 
@@ -188,6 +212,8 @@ Kegagalan satu delivery tidak boleh menghentikan pemrosesan reminder lain.
 
 Tabel `agenda` memakai `agenda_typ` bernilai `TUGAS` atau `KULIAH`.
 `course_id` opsional sesuai schema. `creator` wajib.
+Panjang `title` maksimal 200 karakter, `class_loc` maksimal 100 karakter, dan
+`creator` maksimal 100 karakter. `course_id` harus integer positif atau `null`.
 
 Nama pembuat agenda menggunakan key JSON `creator` bertipe `string`, sesuai
 kolom wajib `agenda.creator` pada schema. Frontend meminta pengguna mengisi
@@ -405,6 +431,7 @@ Kolom `material.course_id` wajib. File harus berekstensi `.pdf`, memiliki MIME
 `application/pdf`, diawali signature `%PDF-`, dan berukuran 1-10485760 byte.
 Objek PDF disimpan persisten di bucket privat S3-compatible. PostgreSQL
 menyimpan path endpoint API pengambilan file dalam `file_pth`.
+`title` dibatasi 200 karakter, `file_nm` 255 karakter, dan `creator` 100 karakter.
 
 Metadata response menyertakan `file_pth` dan alias `file_url`, keduanya menunjuk
 ke API untuk membaca PDF; file bytes tidak disertakan dalam JSON.

@@ -1,27 +1,25 @@
 """Inisialisasi dan konfigurasi aplikasi Flask Stop The Tugas."""
 
 import os
+from pathlib import Path
 from typing import Any
-from datetime import timedelta, timezone
+from zoneinfo import ZoneInfo
 
+from dotenv import load_dotenv
 from flask import Flask, jsonify, request
 from werkzeug.exceptions import HTTPException
 
-WIB = timezone(timedelta(hours=7))
-MAX_PDF_SIZE_BYTES = 10485760  # 10 MB
+from app.services.wiring import configure_services, register_service_error_handler
+
+WIB = ZoneInfo("Asia/Jakarta")
+MAX_PDF_SIZE_BYTES = 10485760
+BASE_DIR = Path(__file__).resolve().parent
 
 
 def create_app(test_config: dict[str, Any] | None = None) -> Flask:
-    """Membuat dan mengonfigurasi instance Flask (application factory).
-
-    Args:
-        test_config: Konfigurasi opsional yang menimpa default (untuk pytest).
-
-    Returns:
-        Instance Flask dengan semua blueprint terdaftar.
-    """
+    """Membuat dan mengonfigurasi instance Flask (application factory)."""
+    load_dotenv(BASE_DIR.parent / ".env", override=False)
     app = Flask(__name__)
-
     app.config.from_mapping(
         DATABASE_URL=os.environ.get("DATABASE_URL", ""),
         S3_ENDPOINT_URL=os.environ.get("S3_ENDPOINT_URL", ""),
@@ -40,35 +38,27 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         API_SERVICES=None,
         TIMEZONE="Asia/Jakarta",
         MAX_PDF_SIZE_BYTES=MAX_PDF_SIZE_BYTES,
-        # Beri ruang ekstra untuk overhead multipart agar validasi 10 MB
-        # di service bisa mengembalikan pesan error yang jelas.
+        # Allow multipart overhead so PDF validation can return its own error.
         MAX_CONTENT_LENGTH=MAX_PDF_SIZE_BYTES + 1024 * 1024,
     )
-
     if test_config is not None:
         app.config.update(test_config)
 
-    from app.routes.pages import pages_bp
+    register_service_error_handler(app)
+    configured_services = configure_services(app)
+    api_services = app.config.get("API_SERVICES")
+    if api_services is None:
+        api_services = configured_services
+
     from app.routes.calendar import calendar_bp
     from app.routes.materials import materials_bp
+    from app.routes.pages import pages_bp
     from app.routes.reminder import reminder_bp
 
     app.register_blueprint(pages_bp)
     app.register_blueprint(calendar_bp)
     app.register_blueprint(materials_bp)
     app.register_blueprint(reminder_bp)
-
-    api_services = app.config.get("API_SERVICES")
-    if api_services is None and app.config["DATABASE_URL"]:
-        from app.services.api_adapters import PostgresApiServices
-        from app.services.object_storage import S3ObjectStorage
-
-        object_storage = app.config.get("OBJECT_STORAGE")
-        if "OBJECT_STORAGE" not in app.config:
-            object_storage = S3ObjectStorage.from_config(app.config)
-        api_services = PostgresApiServices(
-            app.config["DATABASE_URL"], object_storage=object_storage
-        )
 
     from api.calendar import create_blueprint as create_api_calendar_blueprint
     from api.courses import create_blueprint as create_api_courses_blueprint

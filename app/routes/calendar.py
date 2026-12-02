@@ -68,8 +68,8 @@ def create_agenda():
         return jsonify({"error": "Payload JSON tidak valid"}), 400
     data: dict[str, Any] = payload
 
-    if not data.get("title") or not data.get("start_at"):
-        return jsonify({"error": "title dan start_at wajib diisi"}), 400
+    if not data.get("title") or not data.get("start_at") or not data.get("creator"):
+        return jsonify({"error": "title, start_at, dan creator wajib diisi"}), 400
     if data.get("type") not in AGENDA_TYPES:
         return jsonify({"error": "type harus TUGAS atau KULIAH"}), 400
 
