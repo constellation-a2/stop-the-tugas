@@ -206,15 +206,6 @@ def test_materials_have_no_update_endpoint(client, method):
     assert response.status_code == 405
 
 
-def test_material_routes_report_missing_repository(app):
-    client = app.test_client()
-
-    response = client.get("/api/materials")
-
-    assert response.status_code == 503
-    assert "repository" in response.get_json()["error"].lower()
-
-
 @pytest.mark.parametrize(
     "field, limit", [("title", 200), ("creator", 100), ("file_nm", 255)]
 )

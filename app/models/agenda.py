@@ -11,7 +11,14 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from app.models.db import Connection, Row, execute, fetch_all, fetch_one, fetch_returning
+from app.models.db import (
+    Connection,
+    Row,
+    execute,
+    fetch_all,
+    fetch_one,
+    fetch_returning,
+)
 
 WIB = ZoneInfo("Asia/Jakarta")
 AGENDA_TYPES = ("TUGAS", "KULIAH")
@@ -81,7 +88,9 @@ def create_agenda(
         ValueError: If ``agenda_typ`` is invalid or a datetime is naive.
     """
     if agenda_typ not in AGENDA_TYPES:
-        raise ValueError(f"agenda_typ must be one of {AGENDA_TYPES}, got {agenda_typ!r}")
+        raise ValueError(
+            f"agenda_typ must be one of {AGENDA_TYPES}, got {agenda_typ!r}"
+        )
     for name, value in (
         ("start_dttm", start_dttm),
         ("end_dttm", end_dttm),

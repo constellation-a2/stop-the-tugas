@@ -2,12 +2,12 @@
 
 import os
 from typing import Any
-from zoneinfo import ZoneInfo
+from datetime import timedelta, timezone
 
 from flask import Flask, jsonify, request
 from werkzeug.exceptions import HTTPException
 
-WIB = ZoneInfo("Asia/Jakarta")
+WIB = timezone(timedelta(hours=7))
 MAX_PDF_SIZE_BYTES = 10485760  # 10 MB
 
 
@@ -53,9 +53,9 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
     from app.routes.pages import pages_bp
     from app.routes.reminder import reminder_bp
 
-    app.register_blueprint(reminder_bp)
     app.register_blueprint(calendar_bp)
     app.register_blueprint(materials_bp)
+    app.register_blueprint(reminder_bp)
     app.register_blueprint(pages_bp)
 
     api_services = app.config.get("API_SERVICES")
