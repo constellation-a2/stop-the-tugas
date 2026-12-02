@@ -8,13 +8,15 @@ import boto3
 from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 
-
-class ObjectStorageNotConfiguredError(RuntimeError):
-    """Raised when object storage is required but not configured."""
+from app.services.errors import ServiceUnavailableError
 
 
-class ObjectStorageError(RuntimeError):
+class ObjectStorageError(ServiceUnavailableError):
     """Raised when an object storage operation fails."""
+
+
+class ObjectStorageNotConfiguredError(ObjectStorageError):
+    """Raised when object storage is required but not configured."""
 
 
 class StoredObjectNotFoundError(LookupError):
@@ -22,7 +24,7 @@ class StoredObjectNotFoundError(LookupError):
 
 
 class S3ObjectStorage:
-    """Store material PDFs in an S3-compatible bucket."""
+    """Store material PDFs in a private S3-compatible bucket."""
 
     def __init__(self, client: Any, bucket: str) -> None:
         self._client = client
@@ -62,26 +64,22 @@ class S3ObjectStorage:
     def _key(material_id: int) -> str:
         return f"materials/{material_id}.pdf"
 
-    def put_pdf(self, material_id: int, content: bytes) -> None:
-        """Upload PDF bytes under the material's stable object key."""
+    def upload(self, key: str, content: bytes) -> None:
+        """Upload PDF bytes under an opaque object key."""
         try:
             self._client.put_object(
                 Bucket=self._bucket,
-                Key=self._key(material_id),
+                Key=key,
                 Body=content,
                 ContentType="application/pdf",
             )
         except (BotoCoreError, ClientError) as exc:
-            raise ObjectStorageError(
-                "Unable to upload material to object storage."
-            ) from exc
+            raise ObjectStorageError("Object storage is unavailable.") from exc
 
-    def get_pdf(self, material_id: int) -> bytes:
-        """Read a PDF object, raising a specific error when it is absent."""
+    def download(self, key: str) -> bytes:
+        """Read an object and close its provider response stream."""
         try:
-            response = self._client.get_object(
-                Bucket=self._bucket, Key=self._key(material_id)
-            )
+            response = self._client.get_object(Bucket=self._bucket, Key=key)
             body = response["Body"]
             try:
                 return body.read()
@@ -90,22 +88,26 @@ class S3ObjectStorage:
         except ClientError as exc:
             code = exc.response.get("Error", {}).get("Code")
             if code in {"NoSuchKey", "NotFound", "404"}:
-                raise StoredObjectNotFoundError(
-                    f"Material file {material_id} was not found."
-                ) from exc
-            raise ObjectStorageError(
-                "Unable to retrieve material from object storage."
-            ) from exc
+                raise StoredObjectNotFoundError("Material file was not found.") from exc
+            raise ObjectStorageError("Object storage is unavailable.") from exc
         except BotoCoreError as exc:
-            raise ObjectStorageError(
-                "Unable to retrieve material from object storage."
-            ) from exc
+            raise ObjectStorageError("Object storage is unavailable.") from exc
+
+    def delete(self, key: str) -> None:
+        """Delete an object from the configured bucket."""
+        try:
+            self._client.delete_object(Bucket=self._bucket, Key=key)
+        except (BotoCoreError, ClientError) as exc:
+            raise ObjectStorageError("Object storage is unavailable.") from exc
+
+    def put_pdf(self, material_id: int, content: bytes) -> None:
+        """Upload a material PDF using a stable key derived from its database ID."""
+        self.upload(self._key(material_id), content)
+
+    def get_pdf(self, material_id: int) -> bytes:
+        """Read a PDF, raising a not-found error if its object is absent."""
+        return self.download(self._key(material_id))
 
     def delete_pdf(self, material_id: int) -> None:
-        """Delete a material object."""
-        try:
-            self._client.delete_object(Bucket=self._bucket, Key=self._key(material_id))
-        except (BotoCoreError, ClientError) as exc:
-            raise ObjectStorageError(
-                "Unable to delete material from object storage."
-            ) from exc
+        """Delete a material PDF using its stable object key."""
+        self.delete(self._key(material_id))

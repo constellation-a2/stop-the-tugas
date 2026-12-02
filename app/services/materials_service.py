@@ -2,6 +2,7 @@
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Protocol
 
 MAX_PDF_SIZE_BYTES = 10 * 1024 * 1024
@@ -29,6 +30,9 @@ class Material:
     content_type: str
     size_bytes: int
     storage_key: str
+    course_id: int | None = None
+    course_code: str = ""
+    uploaded_at: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -46,6 +50,7 @@ class MaterialsRepository(Protocol):
         self,
         *,
         course_label: str,
+        course_id: int | None = None,
         title: str,
         creator: str,
         file_name: str,
@@ -73,6 +78,8 @@ def validate_pdf(file_name: str, content_type: str, content: bytes) -> int:
 
     Returns the validated content size in bytes.
     """
+    if len(file_name) > 255:
+        raise MaterialValidationError("file_nm maksimal 255 karakter.")
     if not file_name.lower().endswith(".pdf"):
         raise MaterialValidationError("Only .pdf files are allowed.")
     if content_type.split(";", maxsplit=1)[0].strip().lower() != PDF_CONTENT_TYPE:
@@ -88,6 +95,7 @@ def create_material(
     repository: MaterialsRepository,
     *,
     course_label: str,
+    course_id: int | None = None,
     title: str,
     creator: str,
     file_name: str,
@@ -98,14 +106,30 @@ def create_material(
     normalized_course_label = course_label.strip()
     normalized_title = title.strip()
     normalized_creator = creator.strip()
-    if not normalized_course_label:
+    if not normalized_course_label and course_id is None:
         raise MaterialValidationError("Course label is required.")
     if not normalized_title:
         raise MaterialValidationError("Title is required.")
     if not normalized_creator:
         raise MaterialValidationError("Creator is required.")
 
+    if len(normalized_title) > 200:
+        raise MaterialValidationError("title maksimal 200 karakter.")
+    if len(normalized_creator) > 100:
+        raise MaterialValidationError("creator maksimal 100 karakter.")
+
     size_bytes = validate_pdf(file_name, content_type, content)
+    if course_id is not None:
+        return repository.create_material(
+            course_label=normalized_course_label,
+            course_id=course_id,
+            title=normalized_title,
+            creator=normalized_creator,
+            file_name=file_name,
+            content_type=PDF_CONTENT_TYPE,
+            size_bytes=size_bytes,
+            content=content,
+        )
     return repository.create_material(
         course_label=normalized_course_label,
         title=normalized_title,

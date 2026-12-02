@@ -11,6 +11,7 @@ from flask.typing import ResponseReturnValue
 try:
     from .common import (
         error_response,
+        invoke_adapter,
         require_adapter,
         require_json_object,
         success_response,
@@ -19,19 +20,20 @@ try:
 except ImportError:
     from common import (
         error_response,
+        invoke_adapter,
         require_adapter,
         require_json_object,
         success_response,
         unavailable,
     )
 
-
 VALID_AGENDA_TYPES = {"TUGAS", "KULIAH"}
 
 
 def parse_iso_datetime(value: str) -> datetime:
-    parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
-    if parsed.tzinfo is None:
+    """Parse an ISO-8601 datetime that includes an explicit timezone offset."""
+    parsed = datetime.fromisoformat(value)
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
         raise ValueError("Timestamp must include a timezone offset")
     return parsed
 
@@ -39,18 +41,26 @@ def parse_iso_datetime(value: str) -> datetime:
 def validate_agenda_payload(
     payload: dict[str, Any],
 ) -> tuple[dict[str, Any] | None, ResponseReturnValue | None]:
+    """Validate schema fields and return normalized, timezone-aware values."""
     agenda_type = payload.get("agenda_typ")
     title = payload.get("title")
     creator = payload.get("creator")
-
     if not isinstance(agenda_type, str) or agenda_type not in VALID_AGENDA_TYPES:
         return None, error_response(
             "validation_error", "agenda_typ harus TUGAS atau KULIAH.", 400
         )
     if not isinstance(title, str) or not title.strip():
         return None, error_response("validation_error", "title wajib diisi.", 400)
+    if len(title.strip()) > 200:
+        return None, error_response(
+            "validation_error", "title maksimal 200 karakter.", 400
+        )
     if not isinstance(creator, str) or not creator.strip():
         return None, error_response("validation_error", "creator wajib diisi.", 400)
+    if len(creator.strip()) > 100:
+        return None, error_response(
+            "validation_error", "creator maksimal 100 karakter.", 400
+        )
 
     course_id = payload.get("course_id")
     if course_id is not None and (
@@ -63,7 +73,8 @@ def validate_agenda_payload(
     normalized = dict(payload)
     normalized["title"] = title.strip()
     normalized["creator"] = creator.strip()
-
+    normalized["description"] = payload.get("description")
+    normalized["class_loc"] = payload.get("class_loc")
     for field in ("description", "class_loc"):
         value = payload.get(field)
         if value is not None and not isinstance(value, str):
@@ -71,8 +82,7 @@ def validate_agenda_payload(
                 "validation_error", f"{field} harus berupa teks atau null.", 400
             )
 
-    time_fields = ("start_dttm", "end_dttm", "deadline_dttm")
-    for field in time_fields:
+    for field in ("start_dttm", "end_dttm", "deadline_dttm"):
         value = payload.get(field)
         if value is None:
             normalized[field] = None
@@ -96,7 +106,7 @@ def validate_agenda_payload(
                 "validation_error", "deadline_dttm wajib diisi untuk TUGAS.", 400
             )
         if any(
-            normalized.get(field) is not None
+            normalized[field] is not None
             for field in ("start_dttm", "end_dttm", "class_loc")
         ):
             return None, error_response(
@@ -107,9 +117,7 @@ def validate_agenda_payload(
     else:
         if normalized["deadline_dttm"] is not None:
             return None, error_response(
-                "validation_error",
-                "deadline_dttm harus null untuk KULIAH.",
-                400,
+                "validation_error", "deadline_dttm harus null untuk KULIAH.", 400
             )
         if normalized["start_dttm"] is None:
             return None, error_response(
@@ -121,6 +129,10 @@ def validate_agenda_payload(
                 "validation_error", "class_loc wajib diisi untuk KULIAH.", 400
             )
         normalized["class_loc"] = class_loc.strip()
+        if len(normalized["class_loc"]) > 100:
+            return None, error_response(
+                "validation_error", "class_loc maksimal 100 karakter.", 400
+            )
         if (
             normalized["end_dttm"] is not None
             and normalized["end_dttm"] < normalized["start_dttm"]
@@ -153,7 +165,9 @@ def create_blueprint(services: Any) -> Blueprint:
         handler = require_adapter(services, "list_agendas_month")
         if handler is None:
             return unavailable()
-        data = handler(year, month)
+        data, failure = invoke_adapter(handler, year, month)
+        if failure is not None:
+            return failure
         return jsonify({"data": data, "timezone": "Asia/Jakarta"})
 
     @blueprint.get("/api/v1/calendar/day")
@@ -175,7 +189,9 @@ def create_blueprint(services: Any) -> Blueprint:
         handler = require_adapter(services, "list_agendas_day")
         if handler is None:
             return unavailable()
-        data = handler(date_value)
+        data, failure = invoke_adapter(handler, date_value)
+        if failure is not None:
+            return failure
         return jsonify({"data": data, "timezone": "Asia/Jakarta"})
 
     @blueprint.post("/api/v1/agendas")
@@ -191,11 +207,13 @@ def create_blueprint(services: Any) -> Blueprint:
         if handler is None:
             return unavailable()
         try:
-            agenda = handler(payload)
+            agenda, failure = invoke_adapter(handler, payload)
         except LookupError as exc:
             return error_response("not_found", str(exc), 404)
         except ValueError as exc:
             return error_response("validation_error", str(exc), 400)
+        if failure is not None:
+            return failure
         return success_response(agenda, 201)
 
     @blueprint.delete("/api/v1/agendas/<int:agenda_id>")
@@ -203,7 +221,9 @@ def create_blueprint(services: Any) -> Blueprint:
         handler = require_adapter(services, "delete_agenda")
         if handler is None:
             return unavailable()
-        deleted = handler(agenda_id)
+        deleted, failure = invoke_adapter(handler, agenda_id)
+        if failure is not None:
+            return failure
         if deleted is False:
             return error_response("not_found", "Agenda tidak ditemukan.", 404)
         return success_response({"deleted": True})

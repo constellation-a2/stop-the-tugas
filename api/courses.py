@@ -8,9 +8,9 @@ from flask import Blueprint
 from flask.typing import ResponseReturnValue
 
 try:
-    from .common import require_adapter, success_response, unavailable
+    from .common import invoke_adapter, require_adapter, success_response, unavailable
 except ImportError:
-    from common import require_adapter, success_response, unavailable
+    from common import invoke_adapter, require_adapter, success_response, unavailable
 
 
 def create_blueprint(services: Any) -> Blueprint:
@@ -21,6 +21,9 @@ def create_blueprint(services: Any) -> Blueprint:
         handler = require_adapter(services, "list_courses")
         if handler is None:
             return unavailable()
-        return success_response(handler())
+        data, failure = invoke_adapter(handler)
+        if failure is not None:
+            return failure
+        return success_response(data)
 
     return blueprint

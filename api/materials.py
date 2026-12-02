@@ -11,14 +11,10 @@ from flask.typing import ResponseReturnValue
 from werkzeug.datastructures import FileStorage
 from werkzeug.exceptions import RequestEntityTooLarge
 
-from app.services.object_storage import (
-    ObjectStorageError,
-    ObjectStorageNotConfiguredError,
-)
-
 try:
     from .common import (
         error_response,
+        invoke_adapter,
         require_adapter,
         success_response,
         unavailable,
@@ -26,21 +22,26 @@ try:
 except ImportError:
     from common import (
         error_response,
+        invoke_adapter,
         require_adapter,
         success_response,
         unavailable,
     )
 
-
 MAX_PDF_SIZE = 10485760
 
 
 def validate_pdf_upload() -> tuple[FileStorage | None, ResponseReturnValue | None]:
+    """Validate the uploaded filename, MIME type, size, and PDF signature."""
     if "file" not in request.files:
         return None, error_response("validation_error", "File PDF wajib dipilih.", 400)
     uploaded = request.files["file"]
     if not uploaded.filename:
         return None, error_response("validation_error", "File PDF wajib dipilih.", 400)
+    if len(uploaded.filename) > 255:
+        return None, error_response(
+            "validation_error", "file_nm maksimal 255 karakter.", 400
+        )
     if not uploaded.filename.lower().endswith(".pdf"):
         return None, error_response("invalid_pdf", "Ekstensi file harus .pdf.", 415)
     if uploaded.mimetype != "application/pdf":
@@ -77,7 +78,9 @@ def create_blueprint(services: Any) -> Blueprint:
     @blueprint.get("/api/v1/materials")
     def list_materials() -> ResponseReturnValue:
         course_id = request.args.get("course_id")
-        if course_id is not None:
+        if course_id is None:
+            parsed_course_id = None
+        else:
             try:
                 parsed_course_id = int(course_id)
             except ValueError:
@@ -88,13 +91,13 @@ def create_blueprint(services: Any) -> Blueprint:
                 return error_response(
                     "validation_error", "course_id harus integer positif.", 400
                 )
-        else:
-            parsed_course_id = None
 
         handler = require_adapter(services, "list_materials")
         if handler is None:
             return unavailable()
-        data = handler(parsed_course_id)
+        data, failure = invoke_adapter(handler, parsed_course_id)
+        if failure is not None:
+            return failure
         return success_response(data)
 
     @blueprint.post("/api/v1/materials")
@@ -117,6 +120,14 @@ def create_blueprint(services: Any) -> Blueprint:
         if not isinstance(creator, str) or not creator.strip():
             return error_response("validation_error", "creator wajib diisi.", 400)
 
+        title = title.strip()
+        creator = creator.strip()
+        for field, value, limit in (("title", title, 200), ("creator", creator, 100)):
+            if len(value) > limit:
+                return error_response(
+                    "validation_error", f"{field} maksimal {limit} karakter.", 400
+                )
+
         uploaded, upload_error = validate_pdf_upload()
         if upload_error is not None:
             return upload_error
@@ -125,18 +136,19 @@ def create_blueprint(services: Any) -> Blueprint:
         if handler is None:
             return unavailable()
         try:
-            data = handler(
+            data, failure = invoke_adapter(
+                handler,
                 course_id=parsed_course_id,
-                title=title.strip(),
-                creator=creator.strip(),
+                title=title,
+                creator=creator,
                 file=uploaded,
             )
         except LookupError as exc:
             return error_response("not_found", str(exc), 404)
-        except ValueError as exc:
+        except (TypeError, ValueError) as exc:
             return error_response("validation_error", str(exc), 400)
-        except (ObjectStorageError, ObjectStorageNotConfiguredError):
-            return unavailable()
+        if failure is not None:
+            return failure
         return success_response(data, 201)
 
     @blueprint.get("/api/v1/materials/<int:material_id>")
@@ -144,7 +156,9 @@ def create_blueprint(services: Any) -> Blueprint:
         handler = require_adapter(services, "get_material")
         if handler is None:
             return unavailable()
-        data = handler(material_id)
+        data, failure = invoke_adapter(handler, material_id)
+        if failure is not None:
+            return failure
         if data is None:
             return error_response("not_found", "Materi tidak ditemukan.", 404)
         return success_response(data)
@@ -155,14 +169,14 @@ def create_blueprint(services: Any) -> Blueprint:
         if handler is None:
             return unavailable()
         try:
-            material_file = handler(material_id)
+            result, failure = invoke_adapter(handler, material_id)
         except LookupError as exc:
             return error_response("not_found", str(exc), 404)
-        except (ObjectStorageError, ObjectStorageNotConfiguredError):
-            return unavailable()
-        if material_file is None:
+        if failure is not None:
+            return failure
+        if result is None:
             return error_response("not_found", "Materi tidak ditemukan.", 404)
-        content, filename = material_file
+        content, filename = result
         return send_file(
             io.BytesIO(content),
             mimetype="application/pdf",
@@ -176,9 +190,11 @@ def create_blueprint(services: Any) -> Blueprint:
         if handler is None:
             return unavailable()
         try:
-            deleted = handler(material_id)
-        except (ObjectStorageError, ObjectStorageNotConfiguredError):
-            return unavailable()
+            deleted, failure = invoke_adapter(handler, material_id)
+        except LookupError as exc:
+            return error_response("not_found", str(exc), 404)
+        if failure is not None:
+            return failure
         if deleted is False:
             return error_response("not_found", "Materi tidak ditemukan.", 404)
         return success_response({"deleted": True})

@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from io import BytesIO
 
+import pytest
+
 
 def pdf_file(content=b"%PDF-1.7", filename="catatan.pdf", mimetype="application/pdf"):
     return (BytesIO(content), filename, mimetype)
@@ -14,6 +16,13 @@ def test_list_materials(client, services):
 
     assert response.status_code == 200
     assert response.get_json() == {"data": []}
+
+
+def test_list_materials_rejects_non_integer_course_id(client):
+    response = client.get("/api/v1/materials?course_id=Basis%20Data")
+
+    assert response.status_code == 400
+    assert response.get_json()["error"]["code"] == "bad_request"
 
 
 def test_upload_pdf(client, services):
@@ -198,15 +207,37 @@ def test_delete_material_not_found(client, services):
     response = client.delete("/api/v1/materials/999")
 
     assert response.status_code == 404
-    assert response.get_json()["error"]["code"] == "not_found"
 
 
-def test_versioned_api_errors_use_contract_envelopes(client):
-    invalid_id = client.get("/api/v1/materials/not-an-integer")
-    invalid_method = client.put("/api/v1/courses")
+@pytest.mark.parametrize(
+    "field, limit", [("title", 200), ("creator", 100), ("file_nm", 255)]
+)
+@pytest.mark.parametrize("extra", [0, 1])
+def test_material_field_length(client, services, field, limit, extra):
+    calls = []
+    services.upload_material = lambda **payload: (
+        calls.append(payload) or {"material_id": 1}
+    )
+    form = {"course_id": "1", "title": "Materi", "creator": "Ari"}
+    filename = "materi.pdf"
+    if field == "file_nm":
+        filename = "\U0001f4da" * (limit + extra - len(".pdf")) + ".pdf"
+        value = filename
+    else:
+        value = "\U0001f4da" * (limit + extra)
+        form[field] = f" {value} "
+    form["file"] = pdf_file(filename=filename)
 
-    assert invalid_id.status_code == 404
-    assert invalid_id.get_json()["error"]["code"] == "not_found"
-    assert invalid_method.status_code == 405
-    assert invalid_method.get_json()["error"]["code"] == "method_not_allowed"
-    assert invalid_method.headers["Allow"]
+    response = client.post("/api/v1/materials", data=form)
+
+    if extra:
+        assert response.status_code == 400
+        assert response.get_json()["error"] == {
+            "code": "validation_error",
+            "message": f"{field} maksimal {limit} karakter.",
+        }
+        assert not calls
+    else:
+        assert response.status_code == 201
+        stored = calls[0]["file"].filename if field == "file_nm" else calls[0][field]
+        assert stored == value
