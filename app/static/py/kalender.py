@@ -255,6 +255,16 @@ async def api_hapus(agenda_id):
         raise RuntimeError("remove response did not confirm deletion")
 
 
+def pesan_gagal_api(exc: Exception, resource: str) -> str:
+    """Return an actionable message for a failed calendar API request."""
+    if "request failed (503)" in str(exc):
+        return (
+            f"Layanan API {resource} tidak tersedia (HTTP 503). "
+            "Pastikan API dan database aktif."
+        )
+    return f"Gagal memuat {resource}. Periksa koneksi, lalu coba lagi."
+
+
 # ============ 4. STATE ============
 T0 = hari_ini()
 KOLOM_FORM = (
@@ -281,12 +291,15 @@ S = {
     "courses": [],
     "load_courses": True,
     "err_courses": False,
+    "err_courses_message": "",
     "marks": set(),  # tanggal bulan ini yang punya agenda (dari /calendar/month)
     "items": [],  # agenda pada tanggal terpilih (dari /calendar/day)
     "load_month": True,
     "load_day": True,
     "err_month": False,
+    "err_month_message": "",
     "err_day": False,
+    "err_day_message": "",
     "saving": False,
     "req_b": 0,
     "req_h": 0,
@@ -384,7 +397,7 @@ def field_course():
         notice = '<span class="t">Memuat daftar mata kuliah\u2026</span>'
     elif S["err_courses"]:
         notice = (
-            '<span class="er" role="alert">Daftar mata kuliah gagal dimuat. '
+            f'<span class="er" role="alert">{esc(S["err_courses_message"])} '
             '<button class="b sm" data-act="reload">Coba lagi</button></span>'
         )
     return (
@@ -441,7 +454,7 @@ def view_kalender():
 
     if S["err_month"]:
         catatan = (
-            '<div class="t" style="margin-top:8px">Penanda tanggal gagal dimuat. '
+            f'<div class="t" style="margin-top:8px">{esc(S["err_month_message"])} '
             '<button class="b sm" data-act="reload">Coba lagi</button></div>'
         )
     else:
@@ -452,7 +465,7 @@ def view_kalender():
         rows = '<div class="t empty">Memuat agenda\u2026</div>'
     elif S["err_day"]:
         rows = (
-            '<div class="empty"><b>Agenda gagal dimuat.</b><div class="t">Periksa koneksi, lalu coba lagi.</div>'
+            f'<div class="empty"><b>Agenda gagal dimuat.</b><div class="t">{esc(S["err_day_message"])}</div>'
             '<button class="b sm" style="margin-top:8px" data-act="reload">Coba lagi</button></div>'
         )
     elif not todays:
@@ -532,7 +545,7 @@ async def muat_bulan():
     """Ambil penanda tanggal (yang punya agenda) untuk bulan yang ditampilkan."""
     S["req_b"] += 1
     nomor = S["req_b"]
-    S["load_month"], S["err_month"] = True, False
+    S["load_month"], S["err_month"], S["err_month_message"] = True, False, ""
     try:
         hasil = await api_bulan(S["y"], S["mo"])
         if nomor != S["req_b"]:
@@ -545,17 +558,19 @@ async def muat_bulan():
         if nomor != S["req_b"]:
             return
         S["marks"], S["err_month"] = set(), True
+        S["err_month_message"] = pesan_gagal_api(exc, "kalender")
     S["load_month"] = False
     render()
 
 
 async def muat_courses():
-    S["load_courses"], S["err_courses"] = True, False
+    S["load_courses"], S["err_courses"], S["err_courses_message"] = True, False, ""
     try:
         S["courses"] = await api_courses()
     except _browser_exception_types() + (RuntimeError, TypeError, ValueError) as exc:
         warnings.warn(f"Could not load courses: {exc}", RuntimeWarning, stacklevel=2)
         S["courses"], S["err_courses"] = [], True
+        S["err_courses_message"] = pesan_gagal_api(exc, "mata kuliah")
     S["load_courses"] = False
     render()
 
@@ -564,7 +579,7 @@ async def muat_hari():
     """Ambil daftar agenda untuk tanggal terpilih."""
     S["req_h"] += 1
     nomor = S["req_h"]
-    S["load_day"], S["err_day"] = True, False
+    S["load_day"], S["err_day"], S["err_day_message"] = True, False, ""
     render()
     try:
         hasil = await api_hari(S["sel"])
@@ -578,6 +593,7 @@ async def muat_hari():
         if nomor != S["req_h"]:
             return
         S["items"], S["err_day"] = [], True
+        S["err_day_message"] = pesan_gagal_api(exc, "kalender")
     S["load_day"] = False
     render()
 
@@ -769,22 +785,5 @@ def on_keydown(ev):
 document.addEventListener("click", create_proxy(on_click))
 document.addEventListener("input", create_proxy(on_input))
 document.addEventListener("keydown", create_proxy(on_keydown))
-
-
-def _warn_service_worker_error(error):
-    warnings.warn(
-        f"Service Worker registration failed: {error}",
-        RuntimeWarning,
-        stacklevel=2,
-    )
-
-
-try:  # hanya jalan di HTTPS / localhost
-    if hasattr(window.navigator, "serviceWorker"):
-        window.navigator.serviceWorker.register("sw.js").catch(
-            create_proxy(_warn_service_worker_error)
-        )
-except _browser_exception_types() + (RuntimeError,) as exc:
-    _warn_service_worker_error(exc)
 
 asyncio.ensure_future(muat_semua())

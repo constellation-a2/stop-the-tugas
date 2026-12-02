@@ -5,5 +5,5 @@ def test_calendar_page_route_renders_calendar_template(client):
         assert response.status_code == 200
         assert b'<main id="app">' in response.data
         assert (
-            b'<script type="py" src="static/py/kalender.py"></script>' in response.data
+            b'<script type="py" src="/static/py/kalender.py"></script>' in response.data
         )
