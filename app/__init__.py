@@ -5,7 +5,10 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from dotenv import load_dotenv
 from flask import Flask
+
+from app.services.wiring import configure_services, register_service_error_handler
 
 WIB = ZoneInfo("Asia/Jakarta")
 MAX_PDF_SIZE_BYTES = 10485760  # 10 MB
@@ -21,6 +24,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
     Returns:
         Instance Flask dengan semua blueprint terdaftar.
     """
+    load_dotenv(BASE_DIR.parent / ".env", override=False)
     app = Flask(__name__)
 
     app.config.from_mapping(
@@ -29,6 +33,11 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         VAPID_PRIVATE_KEY=os.environ.get("VAPID_PRIVATE_KEY", ""),
         VAPID_CLAIM_EMAIL=os.environ.get("VAPID_CLAIM_EMAIL", ""),
         CRON_SECRET=os.environ.get("CRON_SECRET", ""),
+        S3_ENDPOINT_URL=os.environ.get("S3_ENDPOINT_URL", ""),
+        S3_BUCKET=os.environ.get("S3_BUCKET", ""),
+        S3_ACCESS_KEY_ID=os.environ.get("S3_ACCESS_KEY_ID", ""),
+        S3_SECRET_ACCESS_KEY=os.environ.get("S3_SECRET_ACCESS_KEY", ""),
+        S3_REGION=os.environ.get("S3_REGION", ""),
         TIMEZONE="Asia/Jakarta",
         MAX_PDF_SIZE_BYTES=MAX_PDF_SIZE_BYTES,
         # Beri ruang ekstra untuk overhead multipart agar validasi 10 MB
@@ -41,6 +50,9 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
     if test_config is not None:
         app.config.update(test_config)
 
+    api_services = configure_services(app)
+    register_service_error_handler(app)
+
     from app.routes.calendar import calendar_bp
     from app.routes.materials import materials_bp
     from app.routes.reminder import reminder_bp
@@ -48,5 +60,13 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
     app.register_blueprint(reminder_bp)
     app.register_blueprint(calendar_bp)
     app.register_blueprint(materials_bp)
+
+    from api.calendar import create_blueprint as create_calendar_api
+    from api.materials import create_blueprint as create_materials_api
+    from api.reminders import create_blueprint as create_reminders_api
+
+    app.register_blueprint(create_calendar_api(api_services))
+    app.register_blueprint(create_materials_api(api_services))
+    app.register_blueprint(create_reminders_api(api_services))
 
     return app

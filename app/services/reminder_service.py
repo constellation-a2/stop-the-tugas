@@ -38,10 +38,12 @@ class ReminderRepository(Protocol):
 class ReminderOperations(Protocol):
     """Persistence and dispatch boundary used by reminder routes."""
 
-    def save_subscription(self, endpoint: str, p256dh: str, auth: str) -> None:
+    def save_subscription(
+        self, endpoint: str, p256dh: str, auth: str
+    ) -> Mapping[str, object]:
         """Persist a browser push subscription."""
 
-    def remove_subscription(self, endpoint: str) -> None:
+    def remove_subscription(self, endpoint: str) -> bool:
         """Remove a browser push subscription."""
 
     def dispatch_due_reminders(self) -> Mapping[str, object]:

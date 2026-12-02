@@ -2,6 +2,7 @@
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Protocol
 
 MAX_PDF_SIZE_BYTES = 10 * 1024 * 1024
@@ -29,6 +30,9 @@ class Material:
     content_type: str
     size_bytes: int
     storage_key: str
+    course_id: int | None = None
+    course_code: str = ""
+    uploaded_at: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -46,6 +50,7 @@ class MaterialsRepository(Protocol):
         self,
         *,
         course_label: str,
+        course_id: int | None = None,
         title: str,
         creator: str,
         file_name: str,
@@ -88,6 +93,7 @@ def create_material(
     repository: MaterialsRepository,
     *,
     course_label: str,
+    course_id: int | None = None,
     title: str,
     creator: str,
     file_name: str,
@@ -106,6 +112,17 @@ def create_material(
         raise MaterialValidationError("Creator is required.")
 
     size_bytes = validate_pdf(file_name, content_type, content)
+    if course_id is not None:
+        return repository.create_material(
+            course_label=normalized_course_label,
+            course_id=course_id,
+            title=normalized_title,
+            creator=normalized_creator,
+            file_name=file_name,
+            content_type=PDF_CONTENT_TYPE,
+            size_bytes=size_bytes,
+            content=content,
+        )
     return repository.create_material(
         course_label=normalized_course_label,
         title=normalized_title,

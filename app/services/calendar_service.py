@@ -30,6 +30,9 @@ class Agenda:
     end_at: datetime | None = None
     description: str | None = None
     class_loc: str | None = None
+    deadline_at: datetime | None = None
+    course_id: int | None = None
+    creator: str = ""
 
 
 class CalendarRepository(Protocol):
@@ -151,14 +154,23 @@ def create_agenda(
     end_at = data.get("end_at")
     description = data.get("description")
     class_loc = data.get("class_loc")
+    creator = data.get("creator")
+    course_id = data.get("course_id")
+    deadline_at = data.get("deadline_at")
     if not isinstance(title, str) or not title.strip():
         raise AgendaValidationError("Agenda title is required.")
     if not isinstance(kind, str):
         raise AgendaValidationError("Agenda kind must be TUGAS or KULIAH.")
+    if not isinstance(creator, str) or not creator.strip():
+        raise AgendaValidationError("Agenda creator is required.")
     if not isinstance(start_at, (str, datetime)):
         raise AgendaValidationError("Agenda start time is required.")
     if end_at is not None and not isinstance(end_at, (str, datetime)):
         raise AgendaValidationError("Agenda end time must be a valid datetime.")
+    if deadline_at is not None and not isinstance(deadline_at, (str, datetime)):
+        raise AgendaValidationError("Agenda deadline must be a valid datetime.")
+    if course_id is not None and (isinstance(course_id, bool) or not isinstance(course_id, int)):
+        raise AgendaValidationError("Agenda course ID must be an integer.")
     if description is not None and not isinstance(description, str):
         raise AgendaValidationError("Agenda description must be text.")
     if class_loc is not None and not isinstance(class_loc, str):
@@ -173,6 +185,9 @@ def create_agenda(
             end_at=parse_datetime(end_at) if end_at is not None else None,
             description=description,
             class_loc=class_loc,
+            deadline_at=parse_datetime(deadline_at) if deadline_at is not None else None,
+            course_id=course_id,
+            creator=creator.strip(),
         )
     )
     created_agenda = repository.create_agenda(agenda)

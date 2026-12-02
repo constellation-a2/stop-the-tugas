@@ -6,6 +6,7 @@ from typing import Any
 
 from flask import jsonify, request
 
+from app.services.errors import ServiceUnavailableError
 
 def error_response(code: str, message: str, status: int):
     return jsonify({"error": {"code": code, "message": message}}), status
@@ -27,6 +28,14 @@ def unavailable():
         "Integrasi backend, Web Push, atau storage belum tersedia.",
         503,
     )
+
+
+def invoke_adapter(handler: Any, *args: Any, **kwargs: Any):
+    """Run an adapter and return the standard unavailable response on outage."""
+    try:
+        return handler(*args, **kwargs), None
+    except ServiceUnavailableError:
+        return None, unavailable()
 
 
 def require_json_object() -> dict[str, Any] | None:

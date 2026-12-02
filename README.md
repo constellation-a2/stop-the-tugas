@@ -37,7 +37,20 @@
 - **File Storage:** Persistent object storage (e.g., Vercel Blob / Supabase Storage) for PDFs on serverless deployment (avoiding ephemeral local disk on Vercel)
 - **Deployment:** [Vercel](https://vercel.com/docs/deployments)
 
-The Flask app factory registers the calendar, materials, and reminder blueprints. Route-backed operations use repositories/operations injected through `app.extensions` (`calendar_repository`, `reminder_repository`, `materials_repository`, and `reminder_operations`). Persistence adapters are not included yet; endpoints that require an unconfigured adapter return `503 Service Unavailable` rather than reporting a successful operation.
+The Flask app factory registers the calendar, materials, and reminder blueprints, including the versioned `/api/v1` API. PostgreSQL, S3-compatible object storage, and Web Push adapters are initialized from environment configuration. Endpoints return `503 Service Unavailable` when a required service is missing or unreachable.
+
+## ⚙️ Local Configuration
+
+Install dependencies and copy [`.env.example`](.env.example) to `.env` in the
+repository root. Set `DATABASE_URL` to a PostgreSQL connection string (Neon
+connections should use `sslmode=require`). The app loads this file for local
+development; it does not perform a database connection until a request needs
+one. See [`docs/api.md`](docs/api.md#configuration-and-deployment) for the
+optional object-storage and Web Push settings.
+
+For Vercel deployments, configure these variables in the project's environment
+settings instead of relying on a local `.env` file. Never commit `.env` or
+service credentials.
 
 ---
 
@@ -46,8 +59,9 @@ The Flask app factory registers the calendar, materials, and reminder blueprints
 Database artifacts created in **Oracle Data Modeler** and adapted for **PostgreSQL (Neon)** are stored in the `database/` directory:
 
 - **ERD & Oracle Data Modeler Project:** `database/erd/stop_the_tugas.dmd`, the `database/erd/stop_the_tugas/` project folder, and exported diagram image(s) (e.g., `database/erd/erd-diagram.png`).
-- **Physical Schema (DDL):** `database/physical/schema.sql` (and optional seed data in `database/physical/seed.sql`).
-- **Database Notes:** See `database/README.md` for table definitions, `TIMESTAMPTZ` / `WIB` handling, `ON DELETE CASCADE` reminder cleanup, and `claimed_at` cron locking.
+- **Physical Schema (DDL):** `database/physical/schema.sql` and development/demo seed data in `database/physical/seed.sql`.
+- **Migration & Seed Commands:** Run `python -m database.migrate` and, separately, `python -m database.seed`; see [`database/README.md`](database/README.md) for setup and safety notes.
+- **Database Notes:** See `database/README.md` for table definitions, migration history, `TIMESTAMPTZ` / `WIB` handling, `ON DELETE CASCADE` reminder cleanup, and `claimed_at` cron locking.
 
 ---
 
@@ -94,6 +108,8 @@ We coordinate work across **Team B**, **Team C**, **Team D**, **UI/UX**, and **F
 - [`database/`](database/)
   - [`erd/`](database/erd/) — Oracle Data Modeler (`.dmd`), project folder, & ERD exports
   - [`physical/`](database/physical/) — Physical SQL scripts (`schema.sql`, `seed.sql`)
+  - [`migrate.py`](database/migrate.py) / [`seed.py`](database/seed.py) — Separate PostgreSQL migration and demo-seed runners
+  - [`README.md`](database/README.md) — Database setup and command instructions
 - [`design/`](design/) — UI/UX notes, design tokens, & screen references
 - [`docs/`](docs/) — Flowcharts, algorithms, & technical documentation
 - [`migrations/`](migrations/) — Database migration / SQL initialization scripts

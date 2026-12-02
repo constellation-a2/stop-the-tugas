@@ -31,3 +31,17 @@ def get_course_by_code(conn: Connection, course_code: str) -> Row | None:
         f"SELECT {_COLUMNS} FROM course WHERE course_code = %s",
         (course_code,),
     )
+
+
+def get_course_by_label(conn: Connection, label: str) -> Row | None:
+    """Return one course by code or name, or ``None`` if it does not exist."""
+    return fetch_one(
+        conn,
+        f"""
+        SELECT {_COLUMNS} FROM course
+        WHERE course_code = %s OR course_name = %s
+        ORDER BY course_id
+        LIMIT 1
+        """,
+        (label, label),
+    )

@@ -10,6 +10,7 @@ from flask import Blueprint, jsonify, request
 try:
     from .common import (
         error_response,
+        invoke_adapter,
         require_adapter,
         require_json_object,
         success_response,
@@ -18,6 +19,7 @@ try:
 except ImportError:
     from common import (
         error_response,
+        invoke_adapter,
         require_adapter,
         require_json_object,
         success_response,
@@ -36,47 +38,70 @@ def parse_iso_datetime(value: str) -> datetime:
 
 
 def validate_agenda_payload(payload: dict[str, Any]):
-    agenda_type = payload.get("agenda_type")
+    agenda_type = payload.get("agenda_typ", payload.get("agenda_type"))
     title = payload.get("title")
-    course_label = payload.get("course_label")
 
     if agenda_type not in VALID_AGENDA_TYPES:
         return None, error_response("validation_error", "agenda_type harus TUGAS atau KULIAH.", 400)
     if not isinstance(title, str) or not title.strip():
         return None, error_response("validation_error", "title wajib diisi.", 400)
-    if not isinstance(course_label, str) or not course_label.strip():
-        return None, error_response("validation_error", "course_label wajib diisi.", 400)
+    if not isinstance(payload.get("creator"), str) or not payload["creator"].strip():
+        return None, error_response("validation_error", "creator wajib diisi.", 400)
+
+    course_id = payload.get("course_id")
+    course_label = payload.get("course_label")
+    if course_id is not None and (
+        isinstance(course_id, bool) or not isinstance(course_id, (int, str))
+    ):
+        return None, error_response("validation_error", "course_id harus integer.", 400)
+    if course_id is None and course_label is not None and (
+        not isinstance(course_label, str) or not course_label.strip()
+    ):
+        return None, error_response("validation_error", "course_label tidak valid.", 400)
 
     if agenda_type == "TUGAS":
-        due_at = payload.get("due_at")
+        due_at = payload.get("deadline_dttm", payload.get("due_at"))
         if not isinstance(due_at, str):
-            return None, error_response("validation_error", "due_at wajib diisi.", 400)
+            return None, error_response("validation_error", "deadline_dttm wajib diisi.", 400)
         try:
             parse_iso_datetime(due_at)
         except (TypeError, ValueError):
-            return None, error_response("bad_request", "due_at harus ISO-8601 dengan timezone offset.", 400)
+            return None, error_response("bad_request", "deadline_dttm harus ISO-8601 dengan timezone offset.", 400)
     else:
-        starts_at = payload.get("starts_at")
+        starts_at = payload.get("start_dttm", payload.get("starts_at"))
         class_loc = payload.get("class_loc")
         if not isinstance(starts_at, str):
-            return None, error_response("validation_error", "starts_at wajib diisi.", 400)
+            return None, error_response("validation_error", "start_dttm wajib diisi.", 400)
         if not isinstance(class_loc, str) or not class_loc.strip():
             return None, error_response("validation_error", "class_loc wajib diisi.", 400)
         try:
             parse_iso_datetime(starts_at)
-            if payload.get("ends_at") is not None:
-                parse_iso_datetime(payload["ends_at"])
+            end_value = payload.get("end_dttm", payload.get("ends_at"))
+            if end_value is not None:
+                if not isinstance(end_value, str):
+                    raise ValueError("end_dttm must be a string")
+                parse_iso_datetime(end_value)
         except (TypeError, ValueError):
             return None, error_response(
                 "bad_request",
-                "starts_at/ends_at harus ISO-8601 dengan timezone offset.",
+                "start_dttm/end_dttm harus ISO-8601 dengan timezone offset.",
                 400,
             )
     return payload, None
 
 
 def create_blueprint(services: Any) -> Blueprint:
-    blueprint = Blueprint("calendar", __name__)
+    blueprint = Blueprint("calendar_v1", __name__)
+
+    @blueprint.get("/api/v1/courses")
+    def courses():
+        handler = require_adapter(services, "list_courses")
+        if handler is None:
+            return unavailable()
+        data, failure = invoke_adapter(handler)
+        if failure is not None:
+            return failure
+        return success_response(data)
 
     @blueprint.get("/api/v1/calendar/month")
     def calendar_month():
@@ -91,7 +116,9 @@ def create_blueprint(services: Any) -> Blueprint:
         handler = require_adapter(services, "list_agendas_month")
         if handler is None:
             return unavailable()
-        data = handler(year, month)
+        data, failure = invoke_adapter(handler, year, month)
+        if failure is not None:
+            return failure
         return jsonify({"data": data, "timezone": "Asia/Jakarta"})
 
     @blueprint.get("/api/v1/calendar/day")
@@ -107,7 +134,9 @@ def create_blueprint(services: Any) -> Blueprint:
         handler = require_adapter(services, "list_agendas_day")
         if handler is None:
             return unavailable()
-        data = handler(date_value)
+        data, failure = invoke_adapter(handler, date_value)
+        if failure is not None:
+            return failure
         return jsonify({"data": data, "timezone": "Asia/Jakarta"})
 
     @blueprint.post("/api/v1/agendas")
@@ -123,17 +152,21 @@ def create_blueprint(services: Any) -> Blueprint:
         if handler is None:
             return unavailable()
         try:
-            agenda = handler(payload)
+            agenda, failure = invoke_adapter(handler, payload)
         except ValueError as exc:
             return error_response("validation_error", str(exc), 400)
+        if failure is not None:
+            return failure
         return success_response(agenda, 201)
 
-    @blueprint.delete("/api/v1/agendas/<agenda_id>")
-    def delete_agenda(agenda_id: str):
+    @blueprint.delete("/api/v1/agendas/<int:agenda_id>")
+    def delete_agenda(agenda_id: int):
         handler = require_adapter(services, "delete_agenda")
         if handler is None:
             return unavailable()
-        deleted = handler(agenda_id)
+        deleted, failure = invoke_adapter(handler, str(agenda_id))
+        if failure is not None:
+            return failure
         if deleted is False:
             return error_response("not_found", "Agenda tidak ditemukan.", 404)
         return success_response({"deleted": True})

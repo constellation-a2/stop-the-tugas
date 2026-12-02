@@ -121,6 +121,17 @@ def get_agenda(conn: Connection, agenda_id: int) -> Row | None:
     )
 
 
+def list_agendas(conn: Connection) -> list[Row]:
+    """Return all agendas with course metadata, ordered by WIB event time."""
+    return fetch_all(
+        conn,
+        f"""
+        {_SELECT_WITH_COURSE}
+        ORDER BY COALESCE(a.start_dttm, a.deadline_dttm), a.agenda_id
+        """,
+    )
+
+
 def delete_agenda(conn: Connection, agenda_id: int) -> bool:
     """Delete an agenda; its reminders are removed by ``ON DELETE CASCADE``.
 

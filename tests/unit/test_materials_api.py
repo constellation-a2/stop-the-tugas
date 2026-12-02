@@ -16,6 +16,13 @@ def test_list_materials(client, services):
     assert response.get_json() == {"data": []}
 
 
+def test_list_materials_rejects_non_integer_course_id(client):
+    response = client.get("/api/v1/materials?course_id=Basis%20Data")
+
+    assert response.status_code == 400
+    assert response.get_json()["error"]["code"] == "validation_error"
+
+
 def test_upload_pdf(client, services):
     services.upload_material = lambda **payload: {
         "material_id": 1,

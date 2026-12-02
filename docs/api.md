@@ -44,6 +44,30 @@ pengguna, login, atau foreign key pengguna pada MVP.
 - Endpoint yang memerlukan adapter database, Web Push, atau object storage
   mengembalikan `503 service_unavailable` bila adapter belum dikonfigurasi.
 
+## Konfigurasi dan deployment
+
+Untuk development lokal, salin `.env.example` menjadi `.env` di root repository
+dan isi nilai yang diperlukan. Aplikasi memuat `.env` secara otomatis tanpa
+mengganti environment variables yang sudah ada. `DATABASE_URL` harus berisi
+connection string PostgreSQL yang valid; untuk Neon, sertakan
+`sslmode=require`. Aplikasi membuka koneksi saat endpoint membutuhkan database,
+jadi service yang tidak tersedia menghasilkan response `503`.
+
+Environment variables:
+
+| Variable | Digunakan untuk | Wajib |
+| --- | --- | --- |
+| `DATABASE_URL` | PostgreSQL untuk kalender, course, reminder, dan metadata materi | Ya |
+| `S3_ENDPOINT_URL`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_REGION` | Penyimpanan PDF durable yang kompatibel dengan S3 | Untuk upload, baca file, dan hapus materi |
+| `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_CLAIM_EMAIL` | Web Push subscription key dan pengiriman reminder | Untuk Web Push |
+| `CRON_SECRET` | Bearer token endpoint dispatch reminder | Untuk menjalankan dispatch |
+
+Di Vercel, atur variable tersebut pada Project Settings → Environment Variables;
+file `.env` lokal tidak digunakan sebagai konfigurasi deployment. Jangan
+commit `.env`, connection string, access key, VAPID private key, atau cron
+secret. Menjalankan migrasi tetap merupakan langkah eksplisit; lihat
+[`database/README.md`](../database/README.md).
+
 ## 1. Mata kuliah
 
 ### Daftar mata kuliah
