@@ -2,6 +2,8 @@
 
 from datetime import datetime
 
+import pytest
+
 from app.services.calendar_service import Agenda
 from app.services.time_service import WIB
 
@@ -130,3 +132,24 @@ def test_calendar_routes_report_missing_repositories(client):
 
     assert response.status_code == 503
     assert "repository" in response.get_json()["error"].lower()
+
+
+@pytest.mark.parametrize("field, limit", [("title", 200), ("class_loc", 100)])
+def test_calendar_route_field_length(client, app, field, limit):
+    repository, _ = _configure_repositories(app)
+    payload = {
+        "title": "Lecture",
+        "type": "KULIAH",
+        "start_at": "2030-05-21T10:00:00",
+        "class_loc": "Room 1",
+        field: "x" * (limit + 1),
+    }
+    response = client.post("/api/calendar/agendas", json=payload)
+    assert response.status_code == 400
+    assert response.get_json()["error"] == f"{field} maksimal {limit} karakter."
+    assert len(repository.agendas) == 1
+
+    payload[field] = "x" * limit
+    response = client.post("/api/calendar/agendas", json=payload)
+    assert response.status_code == 201
+    assert response.get_json()[field] == payload[field]

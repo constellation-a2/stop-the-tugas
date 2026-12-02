@@ -73,6 +73,8 @@ def validate_pdf(file_name: str, content_type: str, content: bytes) -> int:
 
     Returns the validated content size in bytes.
     """
+    if len(file_name) > 255:
+        raise MaterialValidationError("file_nm maksimal 255 karakter.")
     if not file_name.lower().endswith(".pdf"):
         raise MaterialValidationError("Only .pdf files are allowed.")
     if content_type.split(";", maxsplit=1)[0].strip().lower() != PDF_CONTENT_TYPE:
@@ -104,6 +106,11 @@ def create_material(
         raise MaterialValidationError("Title is required.")
     if not normalized_creator:
         raise MaterialValidationError("Creator is required.")
+
+    if len(normalized_title) > 200:
+        raise MaterialValidationError("title maksimal 200 karakter.")
+    if len(normalized_creator) > 100:
+        raise MaterialValidationError("creator maksimal 100 karakter.")
 
     size_bytes = validate_pdf(file_name, content_type, content)
     return repository.create_material(

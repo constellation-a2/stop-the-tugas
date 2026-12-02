@@ -85,8 +85,10 @@ def validate_metadata(title, creator, course_id, courses):
     title, creator = title.strip(), creator.strip()
     if not title or not creator:
         raise ValueError("Judul dan creator wajib diisi.")
-    if len(title) > 200 or len(creator) > 120:
-        raise ValueError("Judul maksimal 200 dan creator maksimal 120 karakter.")
+    if len(title) > 200:
+        raise ValueError("Judul maksimal 200 karakter.")
+    if len(creator) > 100:
+        raise ValueError("Creator maksimal 100 karakter.")
     if str(course_id) not in courses or not course_id:
         raise ValueError("Pilih mata kuliah dari daftar yang tersedia.")
     return {"title": title, "creator": creator, "course_id": str(course_id)}
@@ -95,6 +97,8 @@ def validate_metadata(title, creator, course_id, courses):
 def validate_pdf_metadata(name, mime_type, size):
     if not name:
         raise ValueError("Pilih file PDF.")
+    if len(name) > 255:
+        raise ValueError("Nama file maksimal 255 karakter.")
     if not name.lower().endswith(".pdf") or mime_type != "application/pdf":
         raise ValueError("Hanya file PDF (application/pdf).")
     if size <= 0:

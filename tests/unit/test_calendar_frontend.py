@@ -217,3 +217,19 @@ def test_api_helpers_raise_on_failed_or_invalid_responses(calendar_frontend):
 
     with pytest.raises(RuntimeError, match="invalid data field"):
         asyncio.run(calendar_frontend.api_courses())
+
+
+@pytest.mark.parametrize("field, limit", [("title", 200), ("class_loc", 100)])
+def test_calendar_form_field_length(calendar_frontend, field, limit):
+    form = calendar_frontend.form_kosong()
+    form.update(title="Kuliah", time="08.00", class_loc="Ruang 1", creator="Ari")
+    value = "\U0001f4da" * limit
+    form[field] = f" {value} "
+    errors, payload = calendar_frontend.bangun_payload("KULIAH", form, "2026-12-11")
+    assert not errors
+    assert payload[field] == value
+
+    form[field] = value + "x"
+    errors, payload = calendar_frontend.bangun_payload("KULIAH", form, "2026-12-11")
+    assert f"maksimal {limit} karakter" in errors[field]
+    assert payload is None

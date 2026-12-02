@@ -41,6 +41,10 @@ def validate_pdf_upload() -> tuple[FileStorage | None, ResponseReturnValue | Non
     uploaded = request.files["file"]
     if not uploaded.filename:
         return None, error_response("validation_error", "File PDF wajib dipilih.", 400)
+    if len(uploaded.filename) > 255:
+        return None, error_response(
+            "validation_error", "file_nm maksimal 255 karakter.", 400
+        )
     if not uploaded.filename.lower().endswith(".pdf"):
         return None, error_response("invalid_pdf", "Ekstensi file harus .pdf.", 415)
     if uploaded.mimetype != "application/pdf":
@@ -117,6 +121,13 @@ def create_blueprint(services: Any) -> Blueprint:
         if not isinstance(creator, str) or not creator.strip():
             return error_response("validation_error", "creator wajib diisi.", 400)
 
+        title, creator = title.strip(), creator.strip()
+        for field, value, limit in (("title", title, 200), ("creator", creator, 100)):
+            if len(value) > limit:
+                return error_response(
+                    "validation_error", f"{field} maksimal {limit} karakter.", 400
+                )
+
         uploaded, upload_error = validate_pdf_upload()
         if upload_error is not None:
             return upload_error
@@ -127,8 +138,8 @@ def create_blueprint(services: Any) -> Blueprint:
         try:
             data = handler(
                 course_id=parsed_course_id,
-                title=title.strip(),
-                creator=creator.strip(),
+                title=title,
+                creator=creator,
                 file=uploaded,
             )
         except LookupError as exc:

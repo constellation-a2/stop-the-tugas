@@ -63,6 +63,10 @@ def validate_agenda_payload(
     normalized = dict(payload)
     normalized["title"] = title.strip()
     normalized["creator"] = creator.strip()
+    if len(normalized["title"]) > 200:
+        return None, error_response(
+            "validation_error", "title maksimal 200 karakter.", 400
+        )
 
     for field in ("description", "class_loc"):
         value = payload.get(field)
@@ -121,6 +125,10 @@ def validate_agenda_payload(
                 "validation_error", "class_loc wajib diisi untuk KULIAH.", 400
             )
         normalized["class_loc"] = class_loc.strip()
+        if len(normalized["class_loc"]) > 100:
+            return None, error_response(
+                "validation_error", "class_loc maksimal 100 karakter.", 400
+            )
         if (
             normalized["end_dttm"] is not None
             and normalized["end_dttm"] < normalized["start_dttm"]

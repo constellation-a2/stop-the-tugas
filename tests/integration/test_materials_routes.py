@@ -213,3 +213,24 @@ def test_material_routes_report_missing_repository(app):
 
     assert response.status_code == 503
     assert "repository" in response.get_json()["error"].lower()
+
+
+@pytest.mark.parametrize(
+    "field, limit", [("title", 200), ("creator", 100), ("file_nm", 255)]
+)
+@pytest.mark.parametrize("extra", [0, 1])
+def test_material_route_field_length(client, repository, field, limit, extra):
+    if field == "file_nm":
+        filename = "x" * (limit + extra - len(".pdf")) + ".pdf"
+        form = _form(file=(io.BytesIO(PDF_BYTES), filename))
+    else:
+        form = _form(**{field: "x" * (limit + extra)})
+    response = client.post("/api/materials", data=form)
+
+    if extra:
+        assert response.status_code == 400
+        assert response.get_json()["error"] == f"{field} maksimal {limit} karakter."
+        assert not repository.materials
+    else:
+        assert response.status_code == 201
+        assert len(repository.materials) == 1

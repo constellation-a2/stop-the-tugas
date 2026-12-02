@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 
 def test_list_courses(client, services):
     services.list_courses = lambda: [
@@ -109,3 +111,32 @@ def test_calendar_adapter_unavailable(client):
 
     assert response.status_code == 503
     assert response.get_json()["error"]["code"] == "service_unavailable"
+
+
+@pytest.mark.parametrize("field, limit", [("title", 200), ("class_loc", 100)])
+@pytest.mark.parametrize("extra", [0, 1])
+def test_agenda_field_length(client, services, field, limit, extra):
+    calls = []
+    services.create_agenda = lambda payload: calls.append(payload) or {"agenda_id": 1}
+    value = "\U0001f4da" * (limit + extra)
+    payload = {
+        "agenda_typ": "KULIAH",
+        "title": "Kuliah",
+        "start_dttm": "2026-12-11T10:55:00+07:00",
+        "class_loc": "Ruang 1",
+        "creator": "Ari",
+        field: f" {value} ",
+    }
+
+    response = client.post("/api/v1/agendas", json=payload)
+
+    if extra:
+        assert response.status_code == 400
+        assert response.get_json()["error"] == {
+            "code": "validation_error",
+            "message": f"{field} maksimal {limit} karakter.",
+        }
+        assert not calls
+    else:
+        assert response.status_code == 201
+        assert calls[0][field] == value

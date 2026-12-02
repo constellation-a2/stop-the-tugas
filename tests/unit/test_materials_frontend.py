@@ -266,3 +266,28 @@ def test_preview_and_download_urls():
 def test_invalid_material_id_cannot_build_url():
     with pytest.raises(ValueError):
         logic.material_urls("../admin")
+
+
+@pytest.mark.parametrize(("field", "limit"), [("title", 200), ("creator", 100)])
+def test_material_metadata_field_length(courses, field, limit):
+    value = "\U0001f4da" * limit
+    metadata = {
+        "title": "Materi",
+        "creator": "Ari",
+        "course_id": "42",
+        "courses": courses,
+    }
+    metadata[field] = f" {value} "
+    assert logic.validate_metadata(**metadata)[field] == value
+
+    metadata[field] = value + "x"
+    with pytest.raises(ValueError, match=f"maksimal {limit} karakter"):
+        logic.validate_metadata(**metadata)
+
+
+def test_pdf_filename_length():
+    basename = "\U0001f4da" * 251
+    logic.validate_pdf_metadata(basename + ".pdf", "application/pdf", 10)
+
+    with pytest.raises(ValueError, match="maksimal 255 karakter"):
+        logic.validate_pdf_metadata(basename + "x.pdf", "application/pdf", 10)
