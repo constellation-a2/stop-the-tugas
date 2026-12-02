@@ -45,8 +45,54 @@ or unreachable.
 
 ## 🚀 Getting Started (Windows)
 
-Follow these steps from PowerShell to set up and run the app locally. Use
-Python 3.11, the version used by the project's CI workflow.
+### Run Locally
+
+1. **Install dependencies** (requires Python 3.11+; [uv](https://docs.astral.sh/uv/) recommended):
+
+   ```bash
+   uv venv .venv
+   uv pip install --python .venv/bin/python -r requirements.txt
+   ```
+
+   Or with pip:
+
+   ```bash
+   python -m venv .venv
+   source .venv/bin/activate  # Windows: .venv\Scripts\activate
+   pip install -r requirements.txt
+   ```
+
+2. **Configure environment**:
+
+   ```bash
+   cp .env.example .env
+   ```
+
+   Fill required values in `.env`. At minimum, set `DATABASE_URL` for
+   database-backed features (Neon: use `sslmode=require`). S3, VAPID, and
+   `CRON_SECRET` are needed for materials, Web Push, and reminder dispatch.
+   See [`docs/api.md`](docs/api.md#configuration-and-deployment) for details.
+
+3. **Apply database migrations** (when using a PostgreSQL database):
+
+   ```bash
+   uv run --python .venv/bin/python -m database.migrate
+   # Optional demo data (dev only, do not seed production):
+   uv run --python .venv/bin/python -m database.seed
+   ```
+
+4. **Start the app**:
+
+   ```bash
+   uv run --python .venv/bin/python run.py
+   ```
+
+   The app runs at `http://127.0.0.1:5000` by default (`API_HOST`, `API_PORT`,
+   `API_DEBUG` in `.env`). Open `/` to be redirected to `/pengingat`.
+
+The app loads `.env` locally but does not connect to PostgreSQL until a
+database-backed request. Endpoints that need an unconfigured service return
+`503 Service Unavailable`.
 
 ### 1. Open the project folder
 
