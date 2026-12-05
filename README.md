@@ -100,55 +100,26 @@ Notes: the app loads `.env` automatically; DB connects only when a DB-backed req
 ## ☁️ Deploy to Vercel (Optional)
 
 The project includes [`api/index.py`](api/index.py) as a Python function
-entry point. Deployment also requires external PostgreSQL and, if PDF
-materials are used, S3-compatible object storage. Do not use a local `.env`
-file as the Vercel deployment configuration.
+entry point and [`vercel.json`](vercel.json) to route requests to Flask.
+Deployment also requires external PostgreSQL (Neon) and, if PDF materials are
+used, S3-compatible object storage (e.g. Backblaze B2). Do not use a local
+`.env` file as the Vercel deployment configuration.
 
-> **Routing requirement:** This project folder currently has no `vercel.json`.
-> Before relying on a deployment, configure and verify that requests to `/`,
-> `/pengingat`, `/kalender`, `/materi`, and the API paths are routed to the
-> Flask application entry point. Without correct routing, the function may
-> deploy while pages or API requests return 404. Test a Vercel Preview
-> deployment before sharing it or switching production traffic.
+1. Push the project to a Git repository and import it in Vercel (**Add New Project**). Project root must contain `api/`, `app/`, `database/`, `requirements.txt`, and `run.py`.
+2. In **Project Settings > Environment Variables**, add (Preview/Production as needed):
+   - `DATABASE_URL`: Neon PostgreSQL connection string (**include `sslmode=require`**).
+   - `S3_ENDPOINT_URL`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_REGION`, `S3_ADDRESSING_STYLE`: S3-compatible storage for PDF materials.
+   - `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_CLAIM_EMAIL`: Web Push.
+   - `CRON_SECRET`: reminder dispatch auth.
+   - `API_DEBUG=false` for production.
 
-1. Push the finalized project to a Git repository that Vercel can access. The
-   project root selected in Vercel must contain `api/`, `app/`, `database/`,
-   `requirements.txt`, and `run.py`.
-2. In the Vercel dashboard, choose **Add New Project** and import the
-   repository. Select the branch containing the finalized version. Confirm
-   the project root and Python function detection.
-3. In **Project Settings > Environment Variables**, add the variables needed
-   for Preview and Production:
-   - `DATABASE_URL`: production PostgreSQL connection string; use
-     `sslmode=require` for Neon.
-   - `S3_ENDPOINT_URL`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`,
-     `S3_SECRET_ACCESS_KEY`, and `S3_REGION`: required for PDF materials.
-   - `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, and `VAPID_CLAIM_EMAIL`: required
-     for Web Push.
-   - `CRON_SECRET`: required to authorize reminder dispatch.
-   - Set `API_DEBUG=false` in production. `API_HOST` and `API_PORT` are local
-     Flask server settings and are normally unnecessary for a Vercel function.
-
-   Never commit credentials or add them to source files.
-4. Apply the production database migration as a separate, deliberate
-   operation. From a trusted local PowerShell window, temporarily set
-   `DATABASE_URL` in your untracked `.env` to the production connection
-   string, activate `.venv`, and use the step 3 commands to load it into the
-   process environment. Carefully verify the database target, then run:
-
-   ```powershell
-   python -m database.migrate
-   Remove-Item Env:DATABASE_URL
+   Never commit credentials.
+3. **Database migration:** `vercel.json` runs `python -m database.migrate` during **Production** builds when `DATABASE_URL` is set (idempotent; uses the migration lock). Ensure `DATABASE_URL` is set before the first Production deploy. For Preview/manual control, run:
+   ```bash
+   DATABASE_URL="postgresql://...neon...?sslmode=require" uv run --python .venv/bin/python -m database.migrate
    ```
-
-   Restore the development `DATABASE_URL` in your local `.env` afterward.
-   Do not run `python -m database.seed` against production. Vercel does not
-   automatically apply database migrations.
-5. Deploy to Preview first. Verify the root page, Flask pages, API routes, and
-   any configured database or object-storage features. Check Vercel function
-   logs if a request fails.
-6. After Preview and routing are verified, deploy the reviewed commit to
-   Production. Redeploy after changing environment variables.
+   Do not run demo seed on production.
+4. Deploy and verify: `/`, `/pengingat`, `/kalender`, `/materi`, and `/api/v1/courses`. A `503` from `/api/v1/*` usually means `DATABASE_URL` is missing/invalid or migrations were not applied. Check Vercel Function logs. Redeploy after env var changes.
 
 Web Push and scheduled reminder dispatch require additional setup. Configure
 VAPID variables and `CRON_SECRET`, then configure a scheduler to call
