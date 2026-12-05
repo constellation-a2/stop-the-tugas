@@ -122,11 +122,20 @@ used, S3-compatible object storage (e.g. Backblaze B2). Do not use a local
 4. Deploy and verify: `/`, `/pengingat`, `/kalender`, `/materi`, and `/api/v1/courses`. A `503` from `/api/v1/*` usually means `DATABASE_URL` is missing/invalid or migrations were not applied. Check Vercel Function logs. Redeploy after env var changes.
 
 Web Push and scheduled reminder dispatch require additional setup. Configure
-VAPID variables and `CRON_SECRET`, then configure a scheduler to call
-`POST /api/v1/reminders/dispatch` with an
-`Authorization: Bearer <CRON_SECRET>` header. Do not expose the secret in
-client-side code. A cron secret alone does not schedule jobs; configure and
-verify scheduled-job support separately.
+VAPID variables and `CRON_SECRET` in Vercel. The GitHub Actions workflow in
+`.github/workflows/reminder-dispatch.yml` calls
+`/api/reminders/cron/dispatch` every five minutes using GET and the
+`Authorization: Bearer <CRON_SECRET>` header. In GitHub **Settings > Secrets
+and variables > Actions**, add:
+
+- The `CRON_SECRET` secret with the same value configured in Vercel.
+- The `REMINDER_DISPATCH_URL` variable with the full deployed endpoint URL,
+  for example `https://your-domain.vercel.app/api/reminders/cron/dispatch`.
+
+The workflow also supports manual runs from the Actions tab. Scheduled
+workflows must exist on the repository's default branch and may be delayed by
+GitHub. Vercel Hobby's daily cron is not configured; dispatch runs through
+GitHub Actions instead. Keep the secret out of client-side code.
 
 ## 🗄️ Database Design (ERD & Physical Model)
 
