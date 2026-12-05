@@ -1,0 +1,38 @@
+services:
+  db:
+    image: docker.io/library/postgres:16-alpine
+    container_name: stt-postgres
+    environment:
+      POSTGRES_DB: stop_the_tugas
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    ports:
+      - "5432:5432"
+    volumes:
+      - stt_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d stop_the_tugas"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: stt-web
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql://postgres:postgres@db:5432/stop_the_tugas?sslmode=disable
+      API_HOST: 0.0.0.0
+      API_PORT: "5000"
+      API_DEBUG: "false"
+    ports:
+      - "5000:5000"
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  stt_postgres_data:
