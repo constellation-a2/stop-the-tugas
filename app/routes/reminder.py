@@ -73,7 +73,7 @@ def unsubscribe():
 
 @reminder_bp.get("/cron/dispatch")
 def cron_dispatch():
-    """Dipanggil Vercel Cron untuk mengirim reminder yang sudah jatuh tempo."""
+    """Dipanggil scheduler untuk mengirim reminder yang sudah jatuh tempo."""
     if not _is_cron_authorized():
         return jsonify({"error": "Unauthorized"}), 401
 

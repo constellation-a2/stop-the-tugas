@@ -1,5 +1,6 @@
 """Unit test untuk logika frontend halaman Pengingat (`reminder.py`)."""
 
+import asyncio
 import importlib.util
 import unittest
 from datetime import date, timedelta
@@ -225,6 +226,35 @@ class TestReminderAsyncFlows(unittest.IsolatedAsyncioTestCase):
 
     def tearDown(self) -> None:
         reminder.state.update(self._orig_state)
+
+    async def test_registers_service_worker_from_static_js_path(self) -> None:
+        class DummyServiceWorker:
+            def __init__(self) -> None:
+                self.register = AsyncMock()
+                self.ready = asyncio.get_running_loop().create_future()
+                self.ready.set_result("registration")
+
+        service_worker = DummyServiceWorker()
+        window = type(
+            "Window",
+            (),
+            {"navigator": type("Navigator", (), {"serviceWorker": service_worker})()},
+        )()
+
+        with (
+            patch.object(
+                reminder,
+                "_runtime_modules",
+                return_value=(None, lambda value: value, None, window),
+            ),
+            patch.object(
+                reminder, "_browser_exception_types", return_value=(RuntimeError,)
+            ),
+        ):
+            registration = await reminder._register_sw_with_fallback()
+
+        self.assertEqual(registration, "registration")
+        service_worker.register.assert_awaited_once_with("/static/js/sw.js")
 
     async def test_load_agendas_fetches_today_and_tomorrow(self) -> None:
         today = date(2026, 12, 1)

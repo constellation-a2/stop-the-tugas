@@ -6,11 +6,11 @@
       "use": "@vercel/python"
     }
   ],
+  "buildCommand": "if [ \"$VERCEL_ENV\" = \"production\" ] && [ -n \"$DATABASE_URL\" ]; then python -m database.migrate; fi",
   "routes": [
     {
       "src": "/(.*)",
       "dest": "api/index.py"
     }
-  ],
-  "buildCommand": "if [ \"$VERCEL_ENV\" = \"production\" ] && [ -n \"$DATABASE_URL\" ]; then python -m database.migrate; fi"
+  ]
 }

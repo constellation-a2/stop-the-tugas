@@ -1,0 +1,26 @@
+name: Dispatch reminders
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  dispatch:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Call reminder dispatcher
+        env:
+          DISPATCH_URL: ${{ vars.REMINDER_DISPATCH_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          test -n "$DISPATCH_URL"
+          test -n "$CRON_SECRET"
+          curl --fail --silent --show-error \
+            --connect-timeout 10 \
+            --max-time 120 \
+            --header "Authorization: Bearer ${CRON_SECRET}" \
+            "$DISPATCH_URL"

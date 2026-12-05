@@ -22,7 +22,7 @@ MONTHS_ID = [
     "Desember",
 ]
 STORAGE_KEY = "stop_the_tugas_notif_active_v1"
-SW_CANDIDATES = ("/sw.js", "/static/js/sw.js")
+SW_CANDIDATES = ("/static/js/sw.js",)
 API_BASE = "/api/v1"
 WIB = timezone(timedelta(hours=7))
 
