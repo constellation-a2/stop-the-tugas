@@ -43,256 +43,59 @@ adapters are initialized from environment configuration. Database-dependent
 endpoints return `503 Service Unavailable` when a required service is missing
 or unreachable.
 
-## 🚀 Getting Started (Windows)
+## 🚀 Getting Started
 
-### Run Locally
+### Run Locally (Podman + uv)
 
-1. **Install dependencies** (requires Python 3.11+; [uv](https://docs.astral.sh/uv/) recommended):
+Prerequisites: Python 3.11+, [uv](https://docs.astral.sh/uv/), and Podman with `podman-compose`.
 
-   ```bash
-   uv venv .venv
-   uv pip install --python .venv/bin/python -r requirements.txt
-   ```
-
-   Or with pip:
-
-   ```bash
-   python -m venv .venv
-   source .venv/bin/activate  # Windows: .venv\Scripts\activate
-   pip install -r requirements.txt
-   ```
-
-2. **Configure environment**:
+1. **Configure environment**
 
    ```bash
    cp .env.example .env
    ```
 
-   Fill required values in `.env`. At minimum, set `DATABASE_URL` for
-   database-backed features (Neon: use `sslmode=require`). S3, VAPID, and
-   `CRON_SECRET` are needed for materials, Web Push, and reminder dispatch.
-   See [`docs/api.md`](docs/api.md#configuration-and-deployment) for details.
+   Set values in `.env` (see [`docs/api.md`](docs/api.md#configuration-and-deployment)). For local Postgres started by compose:
 
-3. **Apply database migrations** (when using a PostgreSQL database):
+   ```env
+   DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5432/stop_the_tugas?sslmode=disable
+   ```
+
+   S3 (`S3_*`) is external object storage for materials (leave unconfigured to run without material file storage; related endpoints return `503`). VAPID/`CRON_SECRET` are needed for Web Push/dispatch.
+
+2. **Start PostgreSQL**
 
    ```bash
+   podman-compose up -d db
+   ```
+
+3. **Install dependencies and migrate**
+
+   ```bash
+   uv venv .venv
+   uv pip install --python .venv/bin/python -r requirements.txt
    uv run --python .venv/bin/python -m database.migrate
-   # Optional demo data (dev only, do not seed production):
+   # Optional (dev only, not production):
    uv run --python .venv/bin/python -m database.seed
    ```
 
-4. **Start the app**:
+4. **Run the app**
 
    ```bash
    uv run --python .venv/bin/python run.py
    ```
 
-   The app runs at `http://127.0.0.1:5000` by default (`API_HOST`, `API_PORT`,
-   `API_DEBUG` in `.env`). Open `/` to be redirected to `/pengingat`.
+   Open `http://127.0.0.1:5000` (`/` redirects to `/pengingat`).
 
-The app loads `.env` locally but does not connect to PostgreSQL until a
-database-backed request. Endpoints that need an unconfigured service return
-`503 Service Unavailable`.
+**Run the web app in a container (optional):**
 
-### 1. Open the project folder
-
-Open PowerShell and change to the project root. Replace the example path with
-the actual location of the project folder on your computer:
-
-```powershell
-cd "C:\path\to\stop-the-tugas-main"
-Get-ChildItem
+```bash
+podman-compose up -d --build
 ```
 
-The project root contains `run.py`, `requirements.txt`, and the `database/`
-folder.
+`web` serves `http://127.0.0.1:5000` and connects to the `db` container. Stop with `podman-compose down`.
 
-### 2. Create a virtual environment and install dependencies
-
-```powershell
-py -3.11 -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install --upgrade pip
-python -m pip install -r requirements.txt
-```
-
-The main requirements include Flask, the PostgreSQL driver, and pytest. To
-install the development linter as well, run:
-
-```powershell
-python -m pip install -r requirements-dev.txt
-```
-
-If PowerShell blocks activation scripts, allow script execution for the
-current PowerShell process only, then activate the environment:
-
-```powershell
-Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
-.\.venv\Scripts\Activate.ps1
-```
-
-When activation succeeds, the prompt normally shows `(.venv)`. If you open a
-new PowerShell window later, return to the project root and activate `.venv`
-again.
-
-#### Common installation issues
-
-- **`py` is not recognized or Python 3.11 is not found:** Install Python 3.11
-  and reopen PowerShell. If `python --version` reports Python 3.11, use
-  `python -m venv .venv` instead of `py -3.11 -m venv .venv`.
-- **Activation is still blocked:** Skip activation and call the virtual
-  environment's interpreter directly:
-
-  ```powershell
-  .\.venv\Scripts\python.exe -m pip install -r requirements.txt
-  .\.venv\Scripts\python.exe run.py
-  ```
-
-- **`pip` is missing or outdated:** Run
-  `python -m ensurepip --upgrade`, then
-  `python -m pip install --upgrade pip`.
-- **Download timeout or package build error:** Check the internet/proxy
-  connection and verify Python 3.11 (64-bit), then retry:
-
-  ```powershell
-  python -m pip install --upgrade pip setuptools wheel
-  python -m pip install --retries 5 --timeout 60 -r requirements.txt
-  ```
-
-### 3. Configure local environment variables
-
-Create a local `.env` file from the template and open it:
-
-```powershell
-Copy-Item .env.example .env
-notepad .env
-```
-
-The checked-in `.env.example` contains dummy values for local PostgreSQL and
-MinIO-compatible storage. Replace them with the values for services you
-actually run. These examples are not production credentials. For Neon, set
-`DATABASE_URL` to your PostgreSQL connection string and include
-`sslmode=require`:
-
-```dotenv
-DATABASE_URL=postgresql://USER:PASSWORD@HOST/DATABASE?sslmode=require
-```
-
-Keep `.env` private. Do not commit it, share it, or put credentials in
-screenshots or source code.
-
-Other environment variables:
-
-| Variables | Purpose |
-| --- | --- |
-| `S3_ENDPOINT_URL`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_REGION` | S3-compatible PDF storage; required for uploading, viewing, and deleting materials |
-| `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_CLAIM_EMAIL` | Web Push notifications |
-| `CRON_SECRET` | Authorizes reminder dispatch requests |
-| `API_HOST`, `API_PORT`, `API_DEBUG` | Local Flask server settings; defaults are `127.0.0.1`, `5000`, and `false` |
-
-The Flask app loads `.env` automatically. Database migration and seed
-commands, however, read `DATABASE_URL` from the PowerShell process environment
-and do not load `.env` themselves. In the same PowerShell window, load the
-value from `.env` without printing the connection string:
-
-```powershell
-$databaseLine = Get-Content .env | Where-Object { $_ -match '^DATABASE_URL=' } | Select-Object -First 1
-$env:DATABASE_URL = ($databaseLine -replace '^DATABASE_URL=', '').Trim().Trim('"')
-if (-not $env:DATABASE_URL) { throw "DATABASE_URL is empty. Set it in .env first." }
-```
-
-Keep this PowerShell window open for the migration and seed commands below.
-If `DATABASE_URL` is not configured, pages may load, but database-backed
-features will be unavailable. Without S3 settings, PDF material storage and
-retrieval will be unavailable. VAPID settings are only needed to test Web Push.
-See [API configuration](docs/api.md#configuration-and-deployment) for details.
-
-### 4. Apply the database migration
-
-Use a new or empty development PostgreSQL database for the initial migration.
-From the project root, with `.venv` active and `DATABASE_URL` set as above, run:
-
-```powershell
-python -m database.migrate
-```
-
-The first successful run reports `Applied migrations: 001_initial_schema`.
-Later runs report `No pending migrations.` The runner applies
-[`database/physical/schema.sql`](database/physical/schema.sql)
-transactionally and records the applied version in `stt_schema_migrations`.
-It also uses a PostgreSQL advisory lock to prevent concurrent migration runs.
-
-Important:
-
-- Do not use a production database for local development.
-- The runner does not adopt a schema that was applied manually without
-  migration history. Use a new or empty database in that situation.
-- The numbered SQL files in [`migrations/`](migrations/) are the manual,
-  table-by-table equivalent. Choose either the Python runner or those SQL
-  files; do not apply both to the same database.
-
-### 5. Load optional demo data
-
-After the migration succeeds, load development/demo records:
-
-```powershell
-python -m database.seed
-```
-
-Seed execution is recorded in `stt_seed_runs`; later runs skip the demo seed
-that has already been applied. Do not run this command in production. You can
-skip it for an empty database, though some screens will then have no sample
-courses or agenda items.
-
-### 6. Start the application
-
-From the project root, run:
-
-```powershell
-python run.py
-```
-
-Open the app in a browser:
-
-- [http://127.0.0.1:5000](http://127.0.0.1:5000) — redirects to the reminder page
-- [http://127.0.0.1:5000/pengingat](http://127.0.0.1:5000/pengingat)
-- [http://127.0.0.1:5000/kalender](http://127.0.0.1:5000/kalender)
-- [http://127.0.0.1:5000/materi](http://127.0.0.1:5000/materi)
-
-Keep the PowerShell window running while using the app. Press `Ctrl+C` in that
-window to stop it. If port 5000 is already in use, change `API_PORT` in `.env`,
-restart the app, and use that port in the browser address.
-
-### 7. Run tests (optional)
-
-Open another PowerShell window, change to the project root, activate the
-virtual environment, and run:
-
-```powershell
-.\.venv\Scripts\Activate.ps1
-python -m pytest
-```
-
-PostgreSQL integration tests require `TEST_DATABASE_URL` to point to a
-separate, isolated test database. Tests requiring it are skipped when it is
-not configured. To run only unit tests:
-
-```powershell
-python -m pytest tests/unit -v
-```
-
-### Troubleshooting
-
-- **`DATABASE_URL must be set before running database commands`:** Set
-  `DATABASE_URL` in the same PowerShell window using the commands in step 3.
-- **Database connection errors:** Check the host, database name, username,
-  password, network access, and (for Neon) `sslmode=require`.
-- **Pages load but database data is unavailable:** Check `DATABASE_URL`, apply
-  the migration, and run the demo seed if sample data is needed.
-- **PDF upload/retrieval fails:** Check the S3-compatible storage variables,
-  bucket, and access permissions.
-- **`Address already in use`:** Change `API_PORT` in `.env`, restart the
-  server, and browse to `127.0.0.1` using the new port.
+Notes: the app loads `.env` automatically; DB connects only when a DB-backed request is handled. Do not commit `.env`.
 
 ## ☁️ Deploy to Vercel (Optional)
 
