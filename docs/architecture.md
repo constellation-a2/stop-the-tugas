@@ -37,20 +37,63 @@ Browser
 - [`app/static/js/sw.js`](../app/static/js/sw.js) receives and displays Web
   Push notifications. The browser registers it when needed.
 
-### Flask API and business logic
+### Flask routes and API blueprints
 
-The versioned API blueprints in [`api/`](../api/) define HTTP methods and paths,
-parse JSON or multipart input, validate request fields, invoke configured
-adapters, and return status codes with a JSON success/error envelope. API route
-logic is intentionally separate from persistence logic:
+Flask matches each incoming URL and HTTP method to a handler registered on a
+blueprint. A blueprint groups related handlers; it does not run as a separate
+server. [`app/__init__.py`](../app/__init__.py) creates one Flask application
+and registers the page, legacy feature, and versioned API blueprints on it.
+[`api/index.py`](../api/index.py) uses the same app factory for Vercel.
 
-1. A page client sends an HTTP request to an `/api/v1/...` endpoint.
-2. The matching API blueprint validates the request and its required fields.
-3. The route calls a method on `PostgresApiServices`.
-4. The adapter applies business rules and calls a service helper or a
+There are two route groups in this repository:
+
+| Route group | Location | Purpose | Examples |
+| --- | --- | --- | --- |
+| Pages and legacy feature routes | [`app/routes/`](../app/routes/) | Render HTML pages and retain earlier, non-versioned JSON endpoints | `GET /kalender`; `GET /api/calendar/day`; `POST /api/materials`; `GET /api/reminders/cron/dispatch` |
+| Versioned API | [`api/`](../api/) | Current `/api/v1` contract called by the PyScript page clients | `GET /api/v1/calendar/day`; `POST /api/v1/agendas`; `POST /api/v1/materials` |
+
+The page routes in [`app/routes/pages.py`](../app/routes/pages.py) respond to
+`GET /pengingat`, `GET /kalender`, and `GET /materi` by rendering templates.
+Those are document requests: the response is HTML, not feature data. The
+browser then loads the PyScript client and makes separate HTTP requests to the
+versioned API.
+
+The legacy feature handlers live in
+[`app/routes/calendar.py`](../app/routes/calendar.py),
+[`app/routes/materials.py`](../app/routes/materials.py), and
+[`app/routes/reminder.py`](../app/routes/reminder.py). They access configured
+services through Flask's `current_app.extensions` and call service functions
+or repositories directly. They remain registered for compatibility, but the
+page clients and [`docs/api.md`](api.md) use the versioned `/api/v1` contract.
+
+The versioned API uses blueprints in [`api/calendar.py`](../api/calendar.py),
+[`api/courses.py`](../api/courses.py),
+[`api/materials.py`](../api/materials.py), and
+[`api/reminders.py`](../api/reminders.py). These handlers parse request data,
+validate HTTP-level fields, call a configured adapter, and translate its
+result into an HTTP response. Shared helpers in [`api/common.py`](../api/common.py)
+provide adapter invocation, availability handling, and response envelopes:
+
+- Success JSON uses `{"data": ...}`.
+- Error JSON uses `{"error": {"code": "...", "message": "..."}}`.
+- A PDF read returns a streamed `application/pdf` response instead of JSON.
+
+The legacy routes may use different response shapes because they predate the
+versioned contract. Do not treat legacy examples as the `/api/v1` response
+format.
+
+For a versioned API request, the flow is:
+
+1. A page client sends an HTTP method and URL such as
+   `GET /api/v1/calendar/day?date=2026-12-10`.
+2. Flask dispatches it to the matching registered blueprint handler, for
+   example `calendar_day()` in `api/calendar.py`.
+3. The handler validates request data and calls the matching
+   `PostgresApiServices` method.
+4. The adapter applies business rules and calls a service helper or
    repository/model for persistence.
-5. The route serializes the result into `{"data": ...}`; known errors use
-   `{"error": {"code": "...", "message": "..."}}`.
+5. The handler serializes the result into the versioned success/error shape
+   and returns an HTTP status code.
 
 [`app/services/wiring.py`](../app/services/wiring.py) constructs PostgreSQL
 repositories and the storage and push adapters from configuration.
@@ -245,6 +288,8 @@ be configured and available for the corresponding material operations.
 - Reminder scheduling and dispatch: [reminders.md](reminders.md)
 - Calendar and agenda create/delete: [calendar.md](calendar.md)
 - Material upload, storage, and read/delete: [materials-upload.md](materials-upload.md)
+- Browser-side Python and PyScript: [frontend-pyscript.md](frontend-pyscript.md)
+- ERD, PostgreSQL implementation, and migration process: [database.md](database.md)
 - API request/response details: [api.md](api.md)
 
 When a required database, storage, or push integration is unavailable, the

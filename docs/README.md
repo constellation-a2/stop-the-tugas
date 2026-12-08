@@ -8,6 +8,10 @@ accounts in the MVP.
 
 - [Architecture and code flow](architecture.md) — how the browser, Flask API,
   business logic, PostgreSQL, object storage, and Web Push fit together.
+- [PyScript frontend](frontend-pyscript.md) — how browser-side Python runs,
+  connects to Flask, and compares with JavaScript.
+- [ERD and database implementation](database.md) — logical/physical diagrams,
+  entity relationships, PostgreSQL schema, migrations, and database access.
 - [Reminders and Web Push](reminders.md) — reminder rules, opt-in subscriptions,
   and scheduled delivery.
 - [Calendar and agendas](calendar.md) — monthly and daily views, agenda
