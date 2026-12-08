@@ -1,5 +1,9 @@
 # Database migration and seed commands
 
+For an overview of the ERD, entity relationships, PostgreSQL implementation,
+and how the application accesses the database, see
+[`docs/database.md`](../docs/database.md).
+
 The PostgreSQL DDL and demo data remain in
 [`physical/schema.sql`](./physical/schema.sql) and
 [`physical/seed.sql`](./physical/seed.sql). Python runners apply those files
